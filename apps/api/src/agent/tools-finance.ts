@@ -897,6 +897,7 @@ async function findTargets(
       .selectFrom('transactions')
       .selectAll()
       .where('id', '=', input.target)
+      .where('workspaceId', '=', ws)
       .executeTakeFirst();
   } else if (input.search) {
     const { items } = await queryTransactions(ctx.tx, ws, {
@@ -1249,23 +1250,24 @@ export const draftCardPaymentTool = defineTool({
   }),
   async run(ctx, input) {
     const ws = ctx.actor.workspaceId;
+    // O CamelCasePlugin também renomeia as colunas de SQL puro
     let st;
     if (input.statement_id) {
       st = (
         await sql<{
           id: string;
-          card_id: string;
-          due_date: string;
+          cardId: string;
+          dueDate: string;
           remaining: number;
-          ref_month: string;
-        }>`select id, card_id, due_date::text, ref_month::text, (total_cents - paid_cents)::bigint as remaining from card_statement_totals where id = ${input.statement_id}::uuid`.execute(
+          refMonth: string;
+        }>`select id, card_id, due_date::text, ref_month::text, (total_cents - paid_cents)::bigint as remaining from card_statement_totals where id = ${input.statement_id}::uuid and workspace_id = ${ws}::uuid`.execute(
           ctx.tx,
         )
       ).rows[0];
     } else {
       const card = await resolveCard(ctx.tx, ws, input.card);
       st = (
-        await sql<{ id: string; card_id: string; due_date: string; remaining: number; ref_month: string }>`
+        await sql<{ id: string; cardId: string; dueDate: string; remaining: number; refMonth: string }>`
         select id, card_id, due_date::text, ref_month::text, (total_cents - paid_cents)::bigint as remaining from card_statement_totals
         where card_id = ${card.id}::uuid and status <> 'paid' and total_cents > paid_cents and closing_date <= ${ctx.today}::date
         order by due_date limit 1`.execute(ctx.tx)
@@ -1275,7 +1277,7 @@ export const draftCardPaymentTool = defineTool({
     const card = await ctx.tx
       .selectFrom('cards')
       .select(['name', 'accountId'])
-      .where('id', '=', st.card_id)
+      .where('id', '=', st.cardId)
       .executeTakeFirstOrThrow();
     const acc = await resolveAccount(ctx.tx, ws, input.account ?? card.accountId);
     const amountCents = input.amount ? toCents(input.amount) : Number(st.remaining);
@@ -1285,7 +1287,7 @@ export const draftCardPaymentTool = defineTool({
       'card_payment',
       { statementId: st.id, accountId: acc.id, amountCents, date },
       {
-        title: `Pagar fatura ${card.name} (${monthLabel(st.ref_month)})`,
+        title: `Pagar fatura ${card.name} (${monthLabel(st.refMonth)})`,
         summary: `${formatBRL(amountCents)} saindo da ${acc.name} em ${formatDateBR(date)}`,
         lines: [{ label: 'Restante da fatura', value: formatBRL(Number(st.remaining)) }],
         warnings:
@@ -1314,6 +1316,7 @@ export const draftMarkPaidTool = defineTool({
         .selectFrom('transactions')
         .selectAll()
         .where('id', '=', input.transaction_id)
+        .where('workspaceId', '=', ws)
         .executeTakeFirst();
     else {
       const { items } = await queryTransactions(ctx.tx, ws, {

@@ -12,7 +12,11 @@ import { AppError } from '../lib/errors.js';
  * - Tokens opacos: só o hash SHA-256 vai para o banco. Refresh gira a cada uso.
  */
 
-export const MCP_SCOPE = 'read';
+export const MCP_READ = 'read';
+/** Preparar, confirmar e cancelar lançamentos. Só entra na concessão se a pessoa marcar no consentimento. */
+export const MCP_WRITE = 'write';
+const MCP_SCOPES = [MCP_READ, MCP_WRITE];
+export const hasScope = (scope: string, wanted: string) => scope.split(/\s+/).includes(wanted);
 const ACCESS_TTL_S = 60 * 60;
 const REFRESH_TTL_S = 90 * 24 * 60 * 60;
 const CODE_TTL_S = 5 * 60;
@@ -62,6 +66,7 @@ const authorizeBody = z.object({
   state: z.string().max(1000).optional(),
   scope: z.string().max(200).optional(),
   workspace_id: z.uuid(),
+  allow_write: z.boolean().default(false),
   decision: z.enum(['allow', 'deny']),
 });
 
@@ -101,7 +106,7 @@ export async function oauthRoutes(f: FastifyInstance, app: AppContext, guards: {
   const resourceMeta = async () => ({
     resource: urls.resource,
     authorization_servers: [urls.issuer],
-    scopes_supported: [MCP_SCOPE],
+    scopes_supported: MCP_SCOPES,
     bearer_methods_supported: ['header'],
     resource_name: 'Saúde Financeira',
   });
@@ -118,7 +123,7 @@ export async function oauthRoutes(f: FastifyInstance, app: AppContext, guards: {
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     revocation_endpoint_auth_methods_supported: ['none'],
-    scopes_supported: [MCP_SCOPE],
+    scopes_supported: MCP_SCOPES,
   }));
 
   // Formulários x-www-form-urlencoded só nas rotas de token (encapsulado neste plugin)
@@ -308,6 +313,8 @@ export async function oauthRoutes(f: FastifyInstance, app: AppContext, guards: {
         target.searchParams.set('error', 'access_denied');
         return { redirect: target.toString() };
       }
+      // Escrita exige a escolha da pessoa e nunca passa do que o cliente pediu (sem `scope`, vale a escolha)
+      const write = b.allow_write && (!b.scope?.trim() || hasScope(b.scope, MCP_WRITE));
       const code = newToken('sfc');
       await withUserContext(app.db, req.user!.id, async (tx) => {
         const member = await sql<{ ok: boolean }>`select is_member(${b.workspace_id}::uuid) as ok`.execute(
@@ -324,7 +331,7 @@ export async function oauthRoutes(f: FastifyInstance, app: AppContext, guards: {
             workspaceId: b.workspace_id,
             redirectUri: b.redirect_uri,
             codeChallenge: b.code_challenge,
-            scope: MCP_SCOPE,
+            scope: write ? `${MCP_READ} ${MCP_WRITE}` : MCP_READ,
             expiresAt: new Date(Date.now() + CODE_TTL_S * 1000),
           })
           .execute();
@@ -341,7 +348,7 @@ export async function oauthRoutes(f: FastifyInstance, app: AppContext, guards: {
         .selectFrom('mcpGrants as g')
         .innerJoin('mcpClients as c', 'c.id', 'g.clientId')
         .innerJoin('workspaces as w', 'w.id', 'g.workspaceId')
-        .select(['g.id', 'c.clientName', 'w.name as workspaceName', 'g.createdAt', 'g.lastUsedAt'])
+        .select(['g.id', 'c.clientName', 'w.name as workspaceName', 'g.scope', 'g.createdAt', 'g.lastUsedAt'])
         .where('g.revokedAt', 'is', null)
         .where('g.refreshExpiresAt', '>', new Date())
         .orderBy('g.createdAt', 'desc')

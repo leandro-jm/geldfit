@@ -30,6 +30,7 @@ import { processAttachment } from '../import/service.js';
 import { looksLikeRecommendation, SAFE_INVESTMENT_REPLY } from './compliance.js';
 import { dynamicContext, SYSTEM_PROMPT, VOICE_BACKEND_STYLE } from './prompts.js';
 import { toolDefs, TOOLS_BY_NAME } from './registry.js';
+import type { AgentTool } from './tool-kit.js';
 import type { ToolCtx } from './tool-kit.js';
 
 const MAX_ITERATIONS = 8;
@@ -298,11 +299,7 @@ export async function ensureConversation(
 ): Promise<{ conversationId: string; userName: string; workspaceName: string; plan: string }> {
   return withUserContext(app.db, actor.userId, async (tx) => {
     let conv = conversationId
-      ? await tx
-          .selectFrom('conversations')
-          .select('id')
-          .where('id', '=', conversationId)
-          .executeTakeFirst()
+      ? await tx.selectFrom('conversations').select('id').where('id', '=', conversationId).executeTakeFirst()
       : await tx
           .selectFrom('conversations')
           .select('id')
@@ -465,14 +462,15 @@ export function routeTier(text: string, hasAttachments: boolean): ModelTier {
 export async function runTool(
   app: AppContext,
   actor: Actor,
-  conversationId: string,
+  conversationId: string | null,
   attachmentIds: string[],
   name: string,
   rawInput: unknown,
   onDraft: (d: DraftDTO) => void,
   onVisual: (v: ChatVisual) => void,
+  tools: ReadonlyMap<string, AgentTool> = TOOLS_BY_NAME,
 ): Promise<{ result: unknown; isError: boolean }> {
-  const tool = TOOLS_BY_NAME.get(name);
+  const tool = tools.get(name);
   if (!tool) return { result: { error: `Ferramenta desconhecida: ${name}` }, isError: true };
   if (tool.kind === 'draft' && actor.role === 'viewer')
     return { result: { error: 'O usuário só tem permissão de leitura neste workspace.' }, isError: true };

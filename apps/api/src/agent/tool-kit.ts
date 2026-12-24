@@ -8,7 +8,8 @@ export interface ToolCtx {
   tx: Tx;
   actor: Actor;
   app: AppContext;
-  conversationId: string;
+  /** null fora de uma conversa do app (MCP). */
+  conversationId: string | null;
   today: string;
   /** Anexos enviados nesta mensagem (ids). */
   attachmentIds: string[];

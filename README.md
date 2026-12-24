@@ -18,12 +18,12 @@ Web e WhatsApp entram no mesmo orquestrador. Ele é o único que fala com o LLM 
 
 Decisões que diferem do PRD original:
 
-| PRD | Aqui | Motivo |
-| --- | --- | --- |
-| Supabase (Postgres, Auth, Storage, Realtime) | Postgres puro, Better Auth, disco local criptografado, SSE com `LISTEN/NOTIFY` | Pedido do produto |
-| WhatsApp Business Cloud API | Evolution API (não oficial) atrás da interface `MessagingChannel` | Pedido do produto; trocar por Cloud API é um novo adaptador |
-| Áudio (transcrição) | Ditado e áudio do WhatsApp por endpoint compatível com OpenAI (`TRANSCRIBE_*`); conversa por voz em tempo real com OpenAI Realtime (`REALTIME_*`) | O navegador fala com a OpenAI por WebRTC com segredo efêmero; ferramentas, prévias e histórico passam pela API com as mesmas regras do chat |
-| RF-19 Open Finance | Fora | Fase futura no PRD |
+| PRD                                          | Aqui                                                                                                                                              | Motivo                                                                                                                                      |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Supabase (Postgres, Auth, Storage, Realtime) | Postgres puro, Better Auth, disco local criptografado, SSE com `LISTEN/NOTIFY`                                                                    | Pedido do produto                                                                                                                           |
+| WhatsApp Business Cloud API                  | Evolution API (não oficial) atrás da interface `MessagingChannel`                                                                                 | Pedido do produto; trocar por Cloud API é um novo adaptador                                                                                 |
+| Áudio (transcrição)                          | Ditado e áudio do WhatsApp por endpoint compatível com OpenAI (`TRANSCRIBE_*`); conversa por voz em tempo real com OpenAI Realtime (`REALTIME_*`) | O navegador fala com a OpenAI por WebRTC com segredo efêmero; ferramentas, prévias e histórico passam pela API com as mesmas regras do chat |
+| RF-19 Open Finance                           | Fora                                                                                                                                              | Fase futura no PRD                                                                                                                          |
 
 ## Rodando localmente
 
@@ -100,13 +100,13 @@ Anexos ficam em `./data/files`, criptografados com AES-256-GCM (`FILES_ENCRYPTIO
 
 O Dokploy clona o repositório do GitHub, faz o build das imagens e sobe tudo com [docker-compose.dokploy.yml](docker-compose.dokploy.yml). Nada é publicado em porta do host: o Traefik do Dokploy entrega o domínio ao serviço `web` (nginx), que serve a SPA e faz proxy de `/api` para a API.
 
-1. **Create Service → Compose** (tipo *Docker Compose*). Em *Provider*, escolha GitHub, o repositório e a branch `main`. Em *Compose Path*, coloque `./docker-compose.dokploy.yml`.
+1. **Create Service → Compose** (tipo _Docker Compose_). Em _Provider_, escolha GitHub, o repositório e a branch `main`. Em _Compose Path_, coloque `./docker-compose.dokploy.yml`.
 2. Em **Environment**, cole o conteúdo de [.env.dokploy.example](.env.dokploy.example) preenchido. As obrigatórias são `APP_URL`, as três senhas do banco (só letras e números, porque entram em URLs de conexão), `BETTER_AUTH_SECRET`, `FILES_ENCRYPTION_KEY` e `FILES_URL_SECRET`.
 
-3. Em **Domains**, adicione o domínio com *Service* `web`, *Container Port* `80` e HTTPS (Let's Encrypt). O DNS (registro A) precisa apontar para o servidor.
-4. **Deploy**. Para deploy a cada push, deixe *Autodeploy* ligado (com o GitHub App do Dokploy é automático; com outro provedor, use a *Webhook URL* da aba *Deployments* no GitHub).
+3. Em **Domains**, adicione o domínio com _Service_ `web`, _Container Port_ `80` e HTTPS (Let's Encrypt). O DNS (registro A) precisa apontar para o servidor.
+4. **Deploy**. Para deploy a cada push, deixe _Autodeploy_ ligado (com o GitHub App do Dokploy é automático; com outro provedor, use a _Webhook URL_ da aba _Deployments_ no GitHub).
 
-A cada deploy o serviço `migrate` aplica as migrations novas antes de API e worker subirem. Banco, anexos e sessão do WhatsApp ficam nos volumes `pgdata`, `files` e `evolution_instances`; configure backup deles em *Volume Backups*, e guarde a `FILES_ENCRYPTION_KEY` junto. `APP_USER_PASSWORD` e `APP_WORKER_PASSWORD` só são aplicadas na primeira criação do volume do banco: para trocar depois, use `ALTER ROLE` no Postgres.
+A cada deploy o serviço `migrate` aplica as migrations novas antes de API e worker subirem. Banco, anexos e sessão do WhatsApp ficam nos volumes `pgdata`, `files` e `evolution_instances`; configure backup deles em _Volume Backups_, e guarde a `FILES_ENCRYPTION_KEY` junto. `APP_USER_PASSWORD` e `APP_WORKER_PASSWORD` só são aplicadas na primeira criação do volume do banco: para trocar depois, use `ALTER ROLE` no Postgres.
 
 **WhatsApp:** com `COMPOSE_PROFILES=whatsapp`, Evolution e Redis sobem junto, e a API fala com a Evolution pela rede interna (`http://evolution:8080`). Para parear o número, adicione um segundo domínio no Dokploy para o serviço `evolution`, porta `8080` (ex.: `evo.seudominio.com`), defina `EVOLUTION_PUBLIC_URL` com essa URL e rode na sua máquina:
 
@@ -143,13 +143,18 @@ O app continua no domínio de `APP_URL`. Para a landing ficar no domínio raiz, 
 
 ### Assistentes externos (MCP)
 
-O app expõe um servidor MCP em `${APP_URL}/api/mcp` (Streamable HTTP, sem sessão) para conectar o Claude, o ChatGPT e outros clientes compatíveis. O acesso é **somente leitura**: são as ferramentas `read` do agente, sem `parse_attachment`, `remember` e `forget`. Elas rodam pelo mesmo `runTool`, com RLS.
+O app expõe um servidor MCP em `${APP_URL}/api/mcp` (Streamable HTTP, sem sessão) para conectar o Claude, o ChatGPT e outros clientes compatíveis. As ferramentas ficam em [apps/api/src/mcp/tools.ts](apps/api/src/mcp/tools.ts) e rodam pelo mesmo `runTool` do agente, com RLS.
+
+- **Escopo `read` (sempre):** as ferramentas `read` do agente, sem `parse_attachment`, `remember` e `forget`, mais `list_upcoming`, `list_budgets` e `get_card_statement`.
+- **Escopo `write` (opcional, desligado por padrão no consentimento):** `draft_transactions`, `draft_transfer`, `draft_bill`, `draft_mark_paid`, `draft_card_payment`, `draft_edit`, `draft_delete` e `undo_last`, mais `list_drafts`, `confirm_draft` e `cancel_draft`. Quem é `viewer` no espaço nunca recebe essas ferramentas.
+- **Escrita em dois passos:** `draft_*` só cria a prévia e `confirm_draft` grava. O servidor não tem como provar que o "sim" veio da pessoa; por isso `confirm_draft` vai marcada como `destructiveHint`, para o cliente pedir aprovação.
+- **Conexões antigas** continuam só com leitura. Para lançar, é preciso desconectar e autorizar de novo.
 
 - **Autenticação:** é um OAuth 2.1 próprio ([apps/api/src/mcp/oauth.ts](apps/api/src/mcp/oauth.ts)).
   - Descoberta em `/.well-known/oauth-protected-resource` e `/.well-known/oauth-authorization-server`.
   - Registro dinâmico de cliente, PKCE S256 obrigatório e refresh com rotação.
   - Só os hashes dos tokens ficam no banco (migration `mcp_oauth`).
-- **Consentimento:** na tela `/oauth/autorizar` da web, a pessoa escolhe o espaço. As conexões aparecem e podem ser revogadas em Configurações → Assistentes externos.
+- **Consentimento:** na tela `/oauth/autorizar` da web, a pessoa escolhe o espaço e se permite lançamentos. As conexões aparecem e podem ser revogadas em Configurações → Assistentes externos.
 - **Proxy:** o nginx da web e o proxy do Vite encaminham `/.well-known/oauth-*` para a API. Não há variável nova.
 
 ## LGPD

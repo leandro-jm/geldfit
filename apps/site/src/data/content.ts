@@ -186,7 +186,7 @@ export const faq = [
   },
   {
     q: 'Posso usar com o Claude ou o ChatGPT?',
-    a: 'Sim. O app tem conexão via MCP: você conecta o seu assistente favorito com o seu login, autoriza o acesso e pergunta sobre projeção, saldo e parcelas direto na conversa. O acesso é só de leitura e pode ser revogado a qualquer momento.',
+    a: 'Sim. O app tem conexão via MCP: você conecta o seu assistente favorito com o seu login, autoriza o acesso e pergunta sobre projeção, saldo e parcelas direto na conversa. Por padrão o acesso é só de leitura. Se você permitir na autorização, o assistente também prepara lançamentos com uma prévia para você aprovar. O acesso pode ser revogado a qualquer momento.',
   },
   {
     q: 'Preciso usar o WhatsApp?',

@@ -13,6 +13,7 @@ type Grant = {
   id: string;
   clientName: string;
   workspaceName: string;
+  scope: string;
   createdAt: string;
   lastUsedAt: string | null;
 };
@@ -49,7 +50,7 @@ export function McpSection() {
     <Card id="mcp" className="scroll-mt-24">
       <CardHeader
         title="Assistentes externos"
-        description="Conecte o Claude, o ChatGPT ou outro assistente compatível com MCP para consultar suas finanças. Acesso somente leitura."
+        description="Conecte o Claude, o ChatGPT ou outro assistente compatível com MCP para consultar suas finanças e, se você permitir, lançar pela conversa."
       />
       <CardBody className="space-y-5">
         <div>
@@ -68,8 +69,9 @@ export function McpSection() {
           </div>
           <ol className="mt-3 list-decimal space-y-1 pl-5 text-[13px] text-muted-foreground">
             <li>No assistente, adicione um conector personalizado (MCP) e cole este endereço.</li>
-            <li>Entre com a sua conta quando ele pedir e escolha o espaço.</li>
-            <li>Pronto: pergunte sobre projeção, parcelas, calendário ou metas na conversa.</li>
+            <li>Entre com a sua conta quando ele pedir, escolha o espaço e se ele pode lançar.</li>
+            <li>Pronto: pergunte sobre projeção e vencimentos, ou diga “gastei 45 no mercado”.</li>
+            <li>Conexão só de consulta? Para lançar por ela, desconecte e conecte de novo.</li>
           </ol>
         </div>
 
@@ -89,7 +91,9 @@ export function McpSection() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[14px] font-medium">{g.clientName}</p>
                     <p className="truncate text-[12px] text-muted-foreground">
-                      {g.workspaceName} · conectado em {formatDateTimeBR(g.createdAt)}
+                      {g.workspaceName} ·{' '}
+                      {g.scope.split(' ').includes('write') ? 'consulta e lança' : 'só consulta'} · conectado
+                      em {formatDateTimeBR(g.createdAt)}
                       {g.lastUsedAt ? ` · último uso ${formatDateTimeBR(g.lastUsedAt)}` : ''}
                     </p>
                   </div>
