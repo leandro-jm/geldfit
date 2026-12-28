@@ -2,10 +2,14 @@
 # Build com o contexto na raiz do monorepo:  docker build -f apps/site/Dockerfile --build-arg SITE_URL=https://seudominio.com .
 FROM node:24-alpine AS build
 WORKDIR /repo
-ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+ENV CI=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 RUN corepack enable && corepack prepare pnpm@11.5.1 --activate
+# Etapas iguais nos quatro Dockerfiles (api, worker, web, site): o BuildKit executa uma vez só.
+# O download depende apenas do lockfile; mudança de código reaproveita o cache e não usa a rede.
+COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm fetch
 COPY . .
-RUN pnpm install --frozen-lockfile --filter @sf/site...
+RUN pnpm install --frozen-lockfile --offline
 # Site estático: as URLs ficam gravadas no HTML, então entram como build args
 ARG SITE_URL
 ARG PUBLIC_APP_URL
