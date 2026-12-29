@@ -511,6 +511,7 @@ export interface PlanItems {
   areaId: string;
   budgetCents: number | null;
   costDate: string | null;
+  costMonths: number | null;
   createdAt: Generated<Timestamp>;
   doneAt: Timestamp | null;
   endDate: string | null;

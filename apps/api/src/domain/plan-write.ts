@@ -1,4 +1,4 @@
-import { fold, PLAN_COLORS, PLAN_TEMPLATE } from '@sf/shared';
+import { fold, PLAN_COLORS, PLAN_TEMPLATE, planCostEnd } from '@sf/shared';
 import type { Tx } from '@sf/db';
 import type { Actor } from '../context.js';
 import { AppError, forbidden, notFound } from '../lib/errors.js';
@@ -88,10 +88,20 @@ async function ensureArea(
   return row.id;
 }
 
+function assertSplit(f: { costDate?: string | null; costMonths?: number | null }): void {
+  if (f.costMonths && !f.costDate) throw new AppError(422, 'Diga em que mês começa a divisão do custo.');
+}
+
 async function createLinkedGoal(
   tx: Tx,
   actor: Actor,
-  item: { title: string; budgetCents?: number | null; costDate?: string | null; endDate?: string | null },
+  item: {
+    title: string;
+    budgetCents?: number | null;
+    costDate?: string | null;
+    costMonths?: number | null;
+    endDate?: string | null;
+  },
   goal: NewGoal,
   draftId: string | null,
 ): Promise<string> {
@@ -104,7 +114,7 @@ async function createLinkedGoal(
       name: item.title.slice(0, 80),
       kind: /viagem|viajar/i.test(item.title) ? 'travel' : 'other',
       targetCents: item.budgetCents,
-      targetDate: item.costDate ?? item.endDate ?? null,
+      targetDate: planCostEnd(item),
       ...goal,
     })
     .returningAll()
@@ -123,6 +133,7 @@ export async function createPlanItems(
   if (!p.items.length) return [];
   const values = [];
   for (const { area, newGoal, ...f } of p.items) {
+    assertSplit(f);
     await assertLinks(tx, actor.workspaceId, f);
     const areaId = await ensureArea(tx, actor, p.year, { name: area }, draftId);
     const goalId = newGoal ? await createLinkedGoal(tx, actor, f, newGoal, draftId) : (f.goalId ?? null);
@@ -150,6 +161,7 @@ type GoalSource = {
   goalId: string | null;
   budgetCents: number | null;
   costDate: string | null;
+  costMonths: number | null;
   endDate: string | null;
 };
 
@@ -164,8 +176,8 @@ async function followGoal(
   if (!before.goalId || before.goalId !== next.goalId) return;
   const goal = await tx.selectFrom('goals').selectAll().where('id', '=', before.goalId).executeTakeFirst();
   if (!goal) return;
-  const was = before.costDate ?? before.endDate;
-  const now = next.costDate ?? next.endDate;
+  const was = planCostEnd(before);
+  const now = planCostEnd(next);
   const set: { targetDate?: string; targetCents?: number } = {};
   if (now && now !== was && goal.targetDate === was) set.targetDate = now;
   if (next.budgetCents && next.budgetCents !== before.budgetCents && goal.targetCents === before.budgetCents)
@@ -212,6 +224,12 @@ export async function updatePlanItem(
       .executeTakeFirstOrThrow();
     set.areaId = await ensureArea(tx, actor, year, { name: area }, draftId);
   }
+  // sem a data do gasto não há de onde contar as parcelas
+  if (changes.costDate === null && changes.costMonths === undefined && before.costMonths) {
+    changes.costMonths = null;
+    set.costMonths = null;
+  }
+  assertSplit({ ...before, ...changes });
   if (p.newGoal)
     set.goalId = await createLinkedGoal(tx, actor, { ...before, ...changes }, p.newGoal, draftId);
   if (changes.status) set.doneAt = changes.status === 'done' ? (before.doneAt ?? new Date()) : null;

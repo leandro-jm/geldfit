@@ -28,6 +28,30 @@ test('Plano do Ano: modelo, iniciativa com custo, progresso, visão do ano e cel
   const card = page.getByTestId('plan-item').filter({ hasText: 'Praia em família' });
   await expect(card).toContainText('6.000,00');
 
+  // custo dividido por mês: meses, início e fim se completam
+  await page.getByRole('button', { name: 'Nova iniciativa em Aprendizado' }).click();
+  await page.getByLabel('Nome', { exact: true }).fill('Pós-graduação');
+  await page.getByLabel('Início', { exact: true }).fill(`${year}-02-01`);
+  await page.getByLabel('Prazo ou data').fill(`${year}-11-30`);
+  await page.getByLabel('Custo previsto (R$)').fill('6.000');
+  await page.getByLabel('Dividir o custo por mês').click();
+  await expect(page.getByLabel('Número de meses')).toHaveValue('10');
+  await expect(page.getByLabel('Último mês')).toHaveValue(`${year}-11-01`);
+  await page.getByLabel('Número de meses').fill('6');
+  await expect(page.getByLabel('Último mês')).toHaveValue(`${year}-07-01`);
+  await page.getByLabel('Último mês').selectOption(`${year}-05-01`);
+  await expect(page.getByLabel('Número de meses')).toHaveValue('4');
+  await expect(page.getByRole('dialog')).toContainText(`4x de R$ 1.500,00, de fev/${year} a mai/${year}`);
+  await page.screenshot({ path: `${SHOTS}plano-dividir.png` });
+  // girar a tela com o formulário aberto não perde o que foi digitado
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByLabel('Nome', { exact: true })).toHaveValue('Pós-graduação');
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${SHOTS}plano-dividir-390.png` });
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.getByRole('button', { name: 'Salvar' }).click();
+  await expect(page.getByTestId('plan-item').filter({ hasText: 'Pós-graduação' })).toContainText('4x de');
+
   await page.getByRole('button', { name: 'Ações de Academia' }).click();
   await page.getByRole('menuitem', { name: 'Registrar progresso' }).click();
   await page.getByRole('button', { name: 'Registrar', exact: true }).click();
@@ -98,6 +122,8 @@ test('Plano do Ano: modelo, iniciativa com custo, progresso, visão do ano e cel
   await axe('ano');
   await page.screenshot({ path: `${SHOTS}plano-ano.png`, fullPage: true });
   await page.setViewportSize({ width: 360, height: 800 });
+  // girar a tela mantém o ano e a visão
+  await expect(page.getByRole('region', { name: `Linha do ano de ${year}` })).toBeVisible();
   await expectNoHorizontalScroll(page, 'plano ano@360');
   await page.getByRole('button', { name: 'Quadro', exact: true }).click();
   await expectNoHorizontalScroll(page, 'plano quadro@360');

@@ -18,14 +18,19 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  addMonths,
   formatBRL,
   formatDateBR,
   monthLabel,
+  monthSpan,
   MONTHS_SHORT,
   parseAmount,
   PLAN_KINDS,
+  PLAN_MAX_MONTHS,
   PLAN_STATUS,
   PLAN_TEMPLATE,
+  planCostEnd,
+  planSplitLabel,
   startOfMonth,
   type PlanAreaDTO,
   type PlanColor,
@@ -203,6 +208,11 @@ function ItemCard({
           )}
         </p>
       ) : null}
+      {item.budgetCents && item.costDate && item.costMonths ? (
+        <p className="money mt-0.5 text-[12.5px] text-muted-foreground">
+          {planSplitLabel(item.budgetCents, item.costDate, item.costMonths)}
+        </p>
+      ) : null}
       {item.goal ? (
         <div className="mt-2">
           <p className="mb-1 text-[12.5px] text-muted-foreground">
@@ -292,10 +302,14 @@ function YearView({ plan }: { plan: PlanDTO }) {
               <h3 className="truncate pt-1 text-[13px] font-medium">{area.name}</h3>
               <ul className="space-y-1">
                 {items.map((i) => {
-                  const from = col(i.startDate ?? i.endDate ?? i.costDate!);
+                  // com o custo dividido, a barra cobre também os meses de pagamento
+                  const split = i.costMonths ? i.costDate : null;
+                  const first = i.startDate ?? i.endDate ?? i.costDate!;
+                  const from = col(split && split < first ? split : first);
                   const to = Math.max(
                     from,
                     i.kind === 'habit' && !i.endDate ? 12 : col(i.endDate ?? i.costDate ?? i.startDate!),
+                    split ? col(planCostEnd(i)!) : 1,
                   );
                   // rótulo de barra curta transborda para o lado que tem espaço
                   const right = to - from < 2 && from > 9;
@@ -438,6 +452,9 @@ const BLANK = {
   end: '',
   cost: '',
   costDate: '',
+  split: false,
+  splitStart: '',
+  splitMonths: '',
   nextStep: '',
   notes: '',
   target: '3',
@@ -476,7 +493,10 @@ function ItemForm({
             start: item.startDate ?? '',
             end: item.endDate ?? '',
             cost: item.budgetCents !== null ? toInput(item.budgetCents) : '',
-            costDate: item.costDate ?? '',
+            costDate: item.costMonths ? '' : (item.costDate ?? ''),
+            split: Boolean(item.costMonths),
+            splitStart: item.costMonths ? startOfMonth(item.costDate!) : '',
+            splitMonths: item.costMonths ? String(item.costMonths) : '',
             nextStep: item.nextStep ?? '',
             notes: item.notes ?? '',
             target: String(item.habit?.target ?? 3),
@@ -492,9 +512,31 @@ function ItemForm({
   const area = f.area === NEW_AREA ? f.newArea.trim() : f.area;
   const target = Number(f.target);
   const badDates = Boolean(f.start && f.end && f.end < f.start);
+  const set = (patch: Partial<typeof BLANK>) => setF({ ...f, ...patch });
+  const splitMonths = Number(f.splitMonths);
+  const badSplit =
+    f.split && !(Number.isInteger(splitMonths) && splitMonths >= 2 && splitMonths <= PLAN_MAX_MONTHS);
+  const thisMonth = startOfMonth(todayLocalISO());
+  const january = `${plan.year}-01-01`;
+  const splitFrom = [thisMonth, january, f.splitStart || january].sort()[0]!;
+  const splitTo = [`${plan.year}-12-01`, f.splitStart].sort().at(-1)!;
+  const toggleSplit = (split: boolean) => {
+    if (!split || f.splitStart) return set({ split });
+    // sugere o período da própria iniciativa; sem ele, o ano do plano
+    const base = startOfMonth(f.start || f.costDate || january);
+    const start = base < thisMonth ? thisMonth : base;
+    const end = f.end && monthSpan(start, f.end) >= 2 ? f.end : `${start.slice(0, 4)}-12-01`;
+    const n = monthSpan(start, end);
+    set({ split, splitStart: start, splitMonths: String(n >= 2 ? Math.min(n, PLAN_MAX_MONTHS) : 12) });
+  };
   const badCost = f.cost.trim() !== '' && (cost === null || cost < 0);
   const valid =
-    f.title.trim() && area && !badDates && !badCost && (f.kind !== 'habit' || (target >= 1 && target <= 31));
+    f.title.trim() &&
+    area &&
+    !badDates &&
+    !badCost &&
+    !badSplit &&
+    (f.kind !== 'habit' || (target >= 1 && target <= 31));
   const submit = async () => {
     if (!valid) return;
     const fields = {
@@ -506,7 +548,8 @@ function ItemForm({
       startDate: f.start || null,
       endDate: f.end || null,
       budgetCents: cost,
-      costDate: f.costDate || null,
+      costDate: (f.split ? f.splitStart : f.costDate) || null,
+      costMonths: f.split ? splitMonths : null,
       nextStep: f.nextStep.trim() || null,
       notes: f.notes.trim() || null,
       habitTarget: f.kind === 'habit' ? target : null,
@@ -524,7 +567,6 @@ function ItemForm({
       fail(err);
     }
   };
-  const set = (patch: Partial<typeof BLANK>) => setF({ ...f, ...patch });
   return (
     <ResponsiveDialog
       open={open}
@@ -627,14 +669,84 @@ function ItemForm({
             onChange={(e) => set({ cost: e.target.value })}
           />
         </Field>
-        <Field label="Quando sai o dinheiro" htmlFor="pi-costdate" hint="Vazio usa o prazo.">
-          <Input
-            id="pi-costdate"
-            type="date"
-            value={f.costDate}
-            onChange={(e) => set({ costDate: e.target.value })}
-          />
-        </Field>
+        {f.split ? (
+          <Field
+            label="Número de meses"
+            htmlFor="pi-split-n"
+            hint={
+              badSplit ? <span className="text-negative">De 2 a {PLAN_MAX_MONTHS} meses.</span> : undefined
+            }
+          >
+            <Input
+              id="pi-split-n"
+              type="number"
+              min={2}
+              max={PLAN_MAX_MONTHS}
+              value={f.splitMonths}
+              onChange={(e) => set({ splitMonths: e.target.value })}
+            />
+          </Field>
+        ) : (
+          <Field label="Quando sai o dinheiro" htmlFor="pi-costdate" hint="Vazio usa o prazo.">
+            <Input
+              id="pi-costdate"
+              type="date"
+              value={f.costDate}
+              onChange={(e) => set({ costDate: e.target.value })}
+            />
+          </Field>
+        )}
+        <div className="col-span-2 flex items-center gap-2.5">
+          <Switch id="pi-split" checked={f.split} onCheckedChange={toggleSplit} />
+          <label htmlFor="pi-split" className="text-[13px]">
+            Dividir o custo por mês
+          </label>
+        </div>
+        {f.split ? (
+          <>
+            <Field label="Primeiro mês" htmlFor="pi-split-start">
+              <Select
+                id="pi-split-start"
+                value={f.splitStart}
+                onChange={(e) => set({ splitStart: e.target.value })}
+              >
+                {Array.from({ length: monthSpan(splitFrom, splitTo) }, (_, k) => addMonths(splitFrom, k)).map(
+                  (m) => (
+                    <option key={m} value={m}>
+                      {monthLabel(m)}
+                    </option>
+                  ),
+                )}
+              </Select>
+            </Field>
+            <Field label="Último mês" htmlFor="pi-split-end">
+              <Select
+                id="pi-split-end"
+                value={badSplit ? '' : addMonths(f.splitStart, splitMonths - 1)}
+                onChange={(e) => set({ splitMonths: String(monthSpan(f.splitStart, e.target.value)) })}
+              >
+                {badSplit ? <option value="">–</option> : null}
+                {Array.from({ length: PLAN_MAX_MONTHS - 1 }, (_, k) => addMonths(f.splitStart, k + 1)).map(
+                  (m) => (
+                    <option key={m} value={m}>
+                      {monthLabel(m)}
+                    </option>
+                  ),
+                )}
+              </Select>
+            </Field>
+            {badSplit || badCost ? null : (
+              <p className="money col-span-2 -mt-1 text-[13px] text-muted-foreground" aria-live="polite">
+                {cost
+                  ? `${planSplitLabel(cost, f.splitStart, splitMonths)}.`
+                  : 'Informe o custo previsto para ver a parcela.'}
+                {f.splitStart < thisMonth
+                  ? ' O que não foi lançado nos meses que já passaram soma no mês atual.'
+                  : ''}
+              </p>
+            )}
+          </>
+        ) : null}
         <Field label="Próximo passo" htmlFor="pi-next" className="col-span-2">
           <Input
             id="pi-next"
@@ -888,6 +1000,12 @@ function ItemDetail({
                     de <Money cents={item.budgetCents} /> previstos
                   </>
                 ) : null}
+              </p>
+            ) : null}
+            {item.budgetCents && item.costDate && item.costMonths ? (
+              <p className="money">
+                <span className="text-muted-foreground">Dividido por mês:</span>{' '}
+                {planSplitLabel(item.budgetCents, item.costDate, item.costMonths)}
               </p>
             ) : null}
             {item.notes ? <p className="whitespace-pre-wrap break-words">{item.notes}</p> : null}

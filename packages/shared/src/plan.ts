@@ -1,5 +1,5 @@
-import { addDays, addMonths, diffDays, startOfMonth, type ISODate } from './dates.js';
-import type { Cents } from './money.js';
+import { addDays, addMonths, diffDays, monthLabel, startOfMonth, type ISODate } from './dates.js';
+import { formatBRL, type Cents } from './money.js';
 import type { GoalPlan } from './goals.js';
 
 /** Plano do Ano: áreas da vida e iniciativas ligadas ao financeiro. */
@@ -51,6 +51,8 @@ export interface PlanItemDTO {
   startDate: ISODate | null;
   endDate: ISODate | null;
   costDate: ISODate | null;
+  /** Parcelas mensais a partir de costDate; nulo = o custo sai de uma vez. */
+  costMonths: number | null;
   nextStep: string | null;
   notes: string | null;
   habit: PlanHabitDTO | null;
@@ -206,6 +208,30 @@ export const PLAN_TEMPLATE: PlanTemplateArea[] = [
     ],
   },
 ];
+
+/** Quantos meses de a até b, contando os dois ("jan" a "jun" = 6). */
+export const monthSpan = (a: ISODate, b: ISODate): number =>
+  (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7)) + 1;
+
+/** Limite de parcelas do custo de uma iniciativa. */
+export const PLAN_MAX_MONTHS = 60;
+
+/** Dia em que o custo termina de sair: última parcela, data do gasto ou prazo. */
+export const planCostEnd = (i: {
+  costDate?: ISODate | null;
+  costMonths?: number | null;
+  endDate?: ISODate | null;
+}): ISODate | null =>
+  i.costDate && i.costMonths ? addMonths(i.costDate, i.costMonths - 1) : (i.costDate ?? i.endDate ?? null);
+
+/** "6x de R$ 1.000,00, de jan/2027 a jun/2027" */
+export function planSplitLabel(budgetCents: Cents | null, start: ISODate, months: number): string {
+  const range = `de ${monthLabel(start)} a ${monthLabel(addMonths(startOfMonth(start), months - 1))}`;
+  if (!budgetCents) return `${months} meses, ${range}`;
+  // os centavos que sobram vão um a um nas primeiras parcelas
+  const about = budgetCents % months ? 'cerca de ' : '';
+  return `${months}x de ${about}${formatBRL(Math.floor(budgetCents / months))}, ${range}`;
+}
 
 const dow = (d: ISODate) => new Date(`${d}T12:00:00Z`).getUTCDay();
 /** Início do período do hábito: segunda-feira ou dia 1º. */

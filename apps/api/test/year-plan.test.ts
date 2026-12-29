@@ -3,6 +3,7 @@ import { addMonths, startOfMonth, type DraftDTO } from '@sf/shared';
 import { runTool } from '../src/agent/orchestrator.js';
 import type { Actor, AppContext } from '../src/context.js';
 import { confirmDraft } from '../src/domain/drafts.js';
+import { yearPlan } from '../src/domain/plan.js';
 import { computeProjection } from '../src/domain/projection.js';
 import { workspaceToday } from '../src/domain/ledger.js';
 import { MCP_TOOLS_BY_NAME } from '../src/mcp/tools.js';
@@ -226,6 +227,90 @@ describe.skipIf(!hasDb)('Plano do Ano', () => {
     expect(cut.after.first_below_floor).toBeNull();
     expect(await closing()).toEqual(before);
     expect((await read('get_plan_item', { item: 'orlando' })).status).toBe('Planejada');
+  });
+
+  it('custo dividido: parcelas iguais, lançamento abate a do mês e a soma não muda', async () => {
+    const before = await closing();
+    const diff = async () => {
+      const c = (await closing()).map((v, i) => v! - before[i]!);
+      return c.map((v, i) => v - (c[i - 1] ?? 0)); // efeito de cada mês
+    };
+    const from = addMonths(m0, 2);
+    await trip({ cost: 10_000, cost_split: { months: 3, start: from } });
+    expect((await diff()).slice(0, 6)).toEqual([0, 0, -333_334, -333_333, -333_333, 0]);
+    // a tela usa a mesma conta (o ano do plano pode não ter os três meses)
+    const plan = await env.as(actor.userId, (tx) => yearPlan(tx, actor, year, today));
+    const inYear = [0, 1, 2].filter((k) => addMonths(from, k).startsWith(String(year))).length;
+    expect(plan.months.filter((m) => m.costCents)).toHaveLength(inYear);
+    expect((await read('get_plan_item', { item: 'orlando' })).cost_split).toContain('3x de cerca de');
+
+    // agendado no mês da segunda parcela, maior que ela: cobre a dela e o resto abate a primeira
+    await write('draft_transactions', {
+      items: [
+        {
+          account: acc,
+          description: 'Hotel',
+          amount: 5000,
+          direction: 'out',
+          date: addMonths(from, 1),
+          plan_item: 'orlando',
+        },
+      ],
+    });
+    const after = await diff();
+    expect(after.slice(0, 6)).toEqual([0, 0, -166_667, -500_000, -333_333, 0]);
+    expect(after.reduce((a, b) => a + b, 0)).toBe(-1_000_000);
+
+    // sem divisão, o que falta volta para o prazo
+    await write('draft_plan_item_edit', { item: 'orlando', clear: ['cost_split'] });
+    expect((await diff())[6]).toBe(-500_000);
+  });
+
+  it('divisão: dois entre meses, início e fim bastam; números que não batem viram pergunta', async () => {
+    const split = async (cost_split: object, extra: object = {}) => {
+      const r = await call('draft_plan_items', {
+        year,
+        items: [{ title: 'Curso', area: 'Carreira', cost: 6000, cost_split, ...extra }],
+      });
+      if (r.isError) return r.result;
+      const { payload } = await env.as(actor.userId, (tx) =>
+        tx.selectFrom('drafts').select('payload').where('id', '=', r.draft!.id).executeTakeFirstOrThrow(),
+      );
+      const { costDate, costMonths } = (payload as Any).items[0];
+      return [costDate, costMonths];
+    };
+    const [a, b] = [addMonths(m0, 1), addMonths(m0, 6)];
+    expect(await split({ start: a, end: b })).toEqual([a, 6]);
+    expect(await split({ months: 6, end: b })).toEqual([a, 6]);
+    expect(await split({ months: 6 }, { start: a })).toEqual([a, 6]);
+    expect(await split({}, { start: a, end: b })).toEqual([a, 6]);
+    expect(await split({ months: 6 }, { end: b })).toEqual([a, 6]);
+    expect(JSON.stringify(await split({ months: 4, start: a, end: b }))).toContain('são 6 meses, não 4');
+    expect(JSON.stringify(await split({ start: a }))).toContain('Em quantos meses');
+    expect(JSON.stringify(await split({ start: b, end: a }))).toContain('A divisão vai de 2');
+  });
+
+  it('dividir com meta: o alvo vai até a última parcela e nada conta duas vezes', async () => {
+    const before = await closing();
+    await trip({ cost: 6000, cost_split: { months: 6, start: addMonths(m0, 1) }, save_for_it: {} });
+    const goal = await env.as(actor.userId, (tx) =>
+      tx.selectFrom('goals').select('targetDate').where('workspaceId', '=', ws).executeTakeFirstOrThrow(),
+    );
+    expect(goal.targetDate).toBe(spend);
+    const after = await closing();
+    expect(after[3]! - before[3]!).toBe(-300_000);
+    expect(after[23]! - before[23]!).toBe(-600_000);
+  });
+
+  it('simular a divisão não grava', async () => {
+    await trip();
+    const before = await closing();
+    const sim = await read('simulate_plan', {
+      changes: [{ item: 'orlando', cost_split: { months: 3, end: spend } }],
+    });
+    expect(sim.changes[0]).toContain('3x de');
+    expect(sim.months).toHaveLength(2);
+    expect(await closing()).toEqual(before);
   });
 
   it('aviso crítico quando o plano fura o piso', async () => {

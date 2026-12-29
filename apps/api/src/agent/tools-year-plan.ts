@@ -8,13 +8,17 @@ import {
   goalPlan,
   monthDay,
   monthLabel,
+  monthSpan,
   parseAmount,
   parseMonth,
   parseRelativeDate,
   PLAN_COLORS,
   PLAN_KINDS,
+  PLAN_MAX_MONTHS,
   PLAN_STATUS,
   PLAN_TEMPLATE,
+  planCostEnd,
+  planSplitLabel,
   startOfMonth,
   type DraftPreview,
   type PlanItemDTO,
@@ -48,6 +52,16 @@ const planDateInput = z
   .string()
   .describe('Data ("2027-09-10", "10/09") ou só o mês ("setembro", "2027-09"), no ano do plano');
 
+const splitInput = z
+  .object({
+    months: z.number().int().min(2).max(PLAN_MAX_MONTHS).nullish().describe('Número de meses ("em 6x" = 6)'),
+    start: planDateInput.nullish().describe('Primeiro mês'),
+    end: planDateInput.nullish().describe('Último mês'),
+  })
+  .describe(
+    'Divide o custo total em parcelas mensais iguais. Bastam dois entre months, start e end; o que faltar vem do início e do prazo da iniciativa',
+  );
+
 /** Campos aceitos ao criar e ao editar. */
 const itemShape = {
   kind: z
@@ -69,6 +83,7 @@ const itemShape = {
   habit_period: z.enum(['week', 'month']).nullish(),
   cost: amountInput.nullish().describe('Custo previsto em reais; 0 = não tem custo. Omita se não souber'),
   cost_date: planDateInput.nullish().describe('Quando o dinheiro sai, se for diferente do prazo'),
+  cost_split: splitInput.nullish(),
   goal: z.string().nullish().describe('Liga a uma meta que já existe (nome)'),
   recurrence: z
     .string()
@@ -128,6 +143,41 @@ function planDate(v: string, year: number, today: string, edge: 'start' | 'end')
   // "10/09" e "10 de setembro" citam o mês, mas não o ano
   const monthOnly = /^\d{1,2}\/\d{1,2}$|^(dia )?\d{1,2} de [a-z]+$/.test(text);
   return monthOnly ? monthDay(year, Number(d.slice(5, 7)), Number(d.slice(8, 10))) : d;
+}
+
+/** Completa a divisão do custo: dois entre meses, início e fim definem o terceiro. */
+function resolveSplit(
+  input: z.infer<typeof splitInput>,
+  item: { title: string; startDate?: string | null; endDate?: string | null },
+  year: number,
+  today: string,
+): { costDate: string; costMonths: number } {
+  const m0 = startOfMonth(today);
+  const day = (v: string | null | undefined) => (v ? startOfMonth(planDate(v, year, today, 'start')) : null);
+  let start = day(input.start);
+  let end = day(input.end);
+  let months = input.months ?? null;
+  if (start && end && months && monthSpan(start, end) !== months)
+    throw new AppError(
+      422,
+      `De ${monthLabel(start)} a ${monthLabel(end)} são ${monthSpan(start, end)} meses, não ${months}. Qual vale?`,
+      'invalid',
+    );
+  if (!start && !(end && months)) {
+    const from = item.startDate ? startOfMonth(item.startDate) : null;
+    if (from) start = from > m0 ? from : m0;
+    else if (months && item.endDate) end = startOfMonth(item.endDate);
+    else start = `${year}-01-01` > m0 ? `${year}-01-01` : m0;
+  }
+  if (!end && !months && item.endDate) end = startOfMonth(item.endDate);
+  if (!start) start = addMonths(end!, 1 - months!);
+  if (!months) {
+    if (!end) throw new AppError(422, `Em quantos meses divido o custo de "${item.title}"?`, 'missing');
+    months = monthSpan(start, end);
+  }
+  if (months < 2 || months > PLAN_MAX_MONTHS)
+    throw new AppError(422, `A divisão vai de 2 a ${PLAN_MAX_MONTHS} meses.`, 'invalid');
+  return { costDate: start, costMonths: months };
 }
 
 function costCents(v: string | number): number {
@@ -207,6 +257,24 @@ async function buildItem(
     f.costDate = planDate(input.cost_date, year, ctx.today, 'end');
     line('Quando sai o dinheiro', formatDateBR(f.costDate));
   }
+  if (input.cost_split) {
+    const split = resolveSplit(
+      input.cost_split,
+      {
+        title,
+        startDate: f.startDate ?? current?.startDate,
+        endDate: f.endDate ?? current?.endDate,
+      },
+      year,
+      ctx.today,
+    );
+    Object.assign(f, split);
+    const total = f.budgetCents ?? current?.budgetCents ?? null;
+    line('Dividido por mês', planSplitLabel(total, split.costDate, split.costMonths));
+    if (!total) warnings.push(`${title}: falta o custo total para dividir.`);
+    if (split.costDate < startOfMonth(ctx.today))
+      warnings.push(`${title}: parcelas de meses que já passaram e não foram lançadas somam no mês atual.`);
+  }
   if (input.goal) {
     const goals = await ctx.tx
       .selectFrom('goals')
@@ -239,7 +307,11 @@ async function buildItem(
   }
 
   const budget = f.budgetCents ?? current?.budgetCents ?? null;
-  const when = f.costDate ?? current?.costDate ?? f.endDate ?? current?.endDate ?? null;
+  const when = planCostEnd({
+    costDate: f.costDate ?? current?.costDate,
+    costMonths: f.costMonths ?? current?.costMonths,
+    endDate: f.endDate ?? current?.endDate,
+  });
   const elsewhere = Boolean(f.recurrenceId ?? current?.recurrence ?? f.seasonalItemId ?? current?.seasonal);
   if (budget && !when && !elsewhere)
     warnings.push(`${title}: sem data, o custo de ${formatBRL(budget)} fica fora da projeção.`);
@@ -305,6 +377,7 @@ function itemSummary(i: PlanItemDTO) {
     start: month(i.startDate),
     end: month(i.endDate),
     cost_date: month(i.costDate),
+    cost_split: i.costDate && i.costMonths ? planSplitLabel(i.budgetCents, i.costDate, i.costMonths) : null,
     next_step: i.nextStep,
     progress: i.progressPct !== null ? `${i.progressPct}%` : null,
     habit: i.habit
@@ -493,7 +566,7 @@ const floorLine = (p: ProjectionDTO) => ({
 export const simulatePlanTool = defineTool({
   name: 'simulate_plan',
   description:
-    'Testa mudanças no Plano do Ano SEM gravar: mudar a data de uma iniciativa, mudar o custo, cortar, ou mudar o aporte da meta ligada. Devolve o antes e o depois da projeção. Use para "e se a viagem for em novembro?", "e se eu cortar o curso?", "e se Orlando custar 22 mil?".',
+    'Testa mudanças no Plano do Ano SEM gravar: mudar a data de uma iniciativa, mudar o custo, dividir por mês, cortar, ou mudar o aporte da meta ligada. Devolve o antes e o depois da projeção. Use para "e se a viagem for em novembro?", "e se eu cortar o curso?", "e se Orlando custar 22 mil?", "e se eu dividir em 6 meses?".',
   kind: 'read',
   schema: z.object({
     year: yearInput,
@@ -503,6 +576,7 @@ export const simulatePlanTool = defineTool({
           item: itemInput,
           move_to: planDateInput.nullish().describe('Nova data do gasto'),
           cost: amountInput.nullish(),
+          cost_split: splitInput.nullish(),
           cut: z.boolean().nullish().describe('true = tirar do plano'),
           monthly: amountInput.nullish().describe('Novo aporte mensal da meta ligada'),
         }),
@@ -541,6 +615,18 @@ export const simulatePlanTool = defineTool({
         if (c.cost != null) {
           changes.budgetCents = costCents(c.cost);
           what.push(`custo de ${formatBRL(changes.budgetCents)}`);
+        }
+        if (c.cost_split) {
+          const split = resolveSplit(
+            c.cost_split,
+            { ...item, endDate: changes.endDate ?? item.endDate },
+            year,
+            ctx.today,
+          );
+          Object.assign(changes, split);
+          what.push(
+            planSplitLabel(changes.budgetCents ?? item.budgetCents, split.costDate, split.costMonths),
+          );
         }
         if (Object.keys(changes).length)
           await updatePlanItem(ctx.tx, ctx.actor, { id: item.id, changes }, null);
@@ -601,7 +687,7 @@ export const simulatePlanTool = defineTool({
 export const draftPlanItemsTool = defineTool({
   name: 'draft_plan_items',
   description:
-    'Cria uma ou mais iniciativas no Plano do Ano ("quero viajar para Orlando em setembro, uns 18 mil", "academia 3x por semana", ou todos os cartões da foto de um quadro). As áreas que não existem são criadas. Mande tudo numa chamada só. O custo com data entra na projeção.',
+    'Cria uma ou mais iniciativas no Plano do Ano ("quero viajar para Orlando em setembro, uns 18 mil", "academia 3x por semana", ou todos os cartões da foto de um quadro). As áreas que não existem são criadas. Mande tudo numa chamada só. O custo com data entra na projeção; "em 6 vezes" ou "de janeiro a junho" vai em cost_split.',
   kind: 'draft',
   schema: z.object({
     year: yearInput,
@@ -705,7 +791,8 @@ const CLEARABLE = {
   notes: ['notes'],
   habit: ['habitTarget', 'habitPeriod'],
   cost: ['budgetCents'],
-  cost_date: ['costDate'],
+  cost_date: ['costDate', 'costMonths'],
+  cost_split: ['costMonths'],
   goal: ['goalId'],
   recurrence: ['recurrenceId'],
   calendar_item: ['seasonalItemId'],
@@ -718,6 +805,7 @@ const CLEAR_LABEL: Record<keyof typeof CLEARABLE, string> = {
   habit: 'Hábito',
   cost: 'Custo previsto',
   cost_date: 'Quando sai o dinheiro',
+  cost_split: 'Dividido por mês',
   goal: 'Meta',
   recurrence: 'Recorrência',
   calendar_item: 'Calendário anual',
@@ -726,7 +814,7 @@ const CLEAR_LABEL: Record<keyof typeof CLEARABLE, string> = {
 export const draftPlanItemEditTool = defineTool({
   name: 'draft_plan_item_edit',
   description:
-    'Altera uma iniciativa do Plano do Ano: nome, área, prazo, situação (concluir, pausar, cancelar, retomar), próximo passo, custo, hábito, ligação com meta/recorrência/calendário, criar meta para juntar o dinheiro, compartilhar com a família ou voltar a ser privada. Passe só o que muda.',
+    'Altera uma iniciativa do Plano do Ano: nome, área, prazo, situação (concluir, pausar, cancelar, retomar), próximo passo, custo (à vista ou dividido por mês), hábito, ligação com meta/recorrência/calendário, criar meta para juntar o dinheiro, compartilhar com a família ou voltar a ser privada. Passe só o que muda.',
   kind: 'draft',
   schema: z.object({
     item: itemInput,
@@ -761,6 +849,9 @@ export const draftPlanItemEditTool = defineTool({
       for (const k of CLEARABLE[c]) (changes as Record<string, unknown>)[k] = null;
       lines.push({ label: CLEAR_LABEL[c], value: 'remover' });
     }
+    // sem divisão, o custo volta a sair no prazo
+    if (clear?.includes('cost_split') && !changes.costDate && (changes.endDate ?? item.endDate))
+      changes.costDate = null;
     if (!lines.length) throw new AppError(422, `O que muda em "${item.title}"?`, 'missing');
     if (changes.status === 'cancelled' && item.goal?.monthlyCents)
       b.warnings.push(

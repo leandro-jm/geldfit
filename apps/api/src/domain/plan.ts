@@ -143,6 +143,7 @@ export async function loadPlan(
       startDate: r.startDate,
       endDate: r.endDate,
       costDate: r.costDate,
+      costMonths: r.costMonths,
       nextStep: r.nextStep,
       notes: r.notes,
       habit:
@@ -267,11 +268,13 @@ async function monthCosts(
     }
   }
   const m0 = startOfMonth(today);
-  for (const i of live) {
-    const when = i.costDate ?? i.endDate;
-    if (!isOpen(i) || costElsewhere(i) || !when) continue;
-    const due = startOfMonth(when);
-    add(due < m0 ? m0 : due, i.id, remainingCost(i));
+  if (ids.length) {
+    // o que falta gastar, mês a mês: a mesma conta da projeção
+    const due = await sql<{ id: string; month: string; cents: number }>`
+      select i.id, greatest(c.month, ${m0}::date)::text as month, c.amount_cents as cents
+      from plan_items i cross join lateral plan_item_costs(i) c
+      where i.id = any(${ids}::uuid[])`.execute(tx);
+    for (const r of due.rows) add(r.month, r.id, Number(r.cents));
   }
   const title = new Map(items.map((i) => [i.id, i.title]));
   const closing = new Map(projection.months.map((m) => [m.month, m]));

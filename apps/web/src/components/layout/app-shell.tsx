@@ -113,79 +113,82 @@ export function AppShell({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  if (bp === 'phone') {
-    if (isChatRoute) {
-      return <MobileChatScreen />;
-    }
-    return (
-      <div className="min-h-dvh">
-        <a
-          href="#main"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-card focus:px-3 focus:py-2"
-        >
-          Pular para o conteúdo
-        </a>
-        <header
-          className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b bg-background/90 px-3 backdrop-blur"
-          style={{ paddingTop: 'var(--safe-top)' }}
-        >
-          <Link to="/" aria-label="Painel" className="mr-1">
-            <Logo compact />
-          </Link>
-          <div className="min-w-0 flex-1">
-            <WorkspaceSwitcher compact />
-          </div>
-          <AssistantBell />
-          <PrivacyToggle />
-          <AvatarMenu withTheme />
-        </header>
-        <main id="main" className="@container px-4 pb-[calc(140px+var(--safe-bottom))] pt-4">
-          {children}
-        </main>
-        <MobileChatBar />
-        <BottomTabs />
-      </div>
-    );
-  }
-
+  const phone = bp === 'phone';
   const tablet = bp === 'tablet';
+  if (phone && isChatRoute) return <MobileChatScreen />;
+
+  // Uma estrutura só para todos os tamanhos: se <main> mudasse de lugar na árvore, girar a tela
+  // remontaria a página e apagaria o que a pessoa escolheu ou digitou.
   return (
-    <div className="flex min-h-dvh">
+    <div className={cn('min-h-dvh', !phone && 'flex')}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-card focus:px-3 focus:py-2"
       >
         Pular para o conteúdo
       </a>
-      <Sidebar collapsed={tablet || sidebarCollapsed} rail={tablet} onToggle={toggleSidebar} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center gap-2 border-b bg-background/90 px-4 backdrop-blur lg:px-6">
-          <WorkspaceSwitcher />
-          <div className="hidden xl:block">
-            <AccountFilter />
-          </div>
-          <div className="flex-1" />
-          <AssistantBell />
-          <PrivacyToggle />
-          <ThemeToggle />
-          {bp === 'desktop' && !chatOpen ? (
-            <Tip label="Abrir chat">
-              <Button variant="ghost" size="icon" aria-label="Abrir chat" onClick={() => chat.openChat()}>
-                <MessageCircle aria-hidden />
-              </Button>
-            </Tip>
-          ) : null}
-          <AvatarMenu />
-        </header>
+      {phone ? null : (
+        <Sidebar collapsed={tablet || sidebarCollapsed} rail={tablet} onToggle={toggleSidebar} />
+      )}
+      <div className={cn(!phone && 'flex min-w-0 flex-1 flex-col')}>
+        {phone ? (
+          <header
+            key="phone"
+            className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b bg-background/90 px-3 backdrop-blur"
+            style={{ paddingTop: 'var(--safe-top)' }}
+          >
+            <Link to="/" aria-label="Painel" className="mr-1">
+              <Logo compact />
+            </Link>
+            <div className="min-w-0 flex-1">
+              <WorkspaceSwitcher compact />
+            </div>
+            <AssistantBell />
+            <PrivacyToggle />
+            <AvatarMenu withTheme />
+          </header>
+        ) : (
+          <header
+            key="wide"
+            className="sticky top-0 z-30 flex h-16 items-center gap-2 border-b bg-background/90 px-4 backdrop-blur lg:px-6"
+          >
+            <WorkspaceSwitcher />
+            <div className="hidden xl:block">
+              <AccountFilter />
+            </div>
+            <div className="flex-1" />
+            <AssistantBell />
+            <PrivacyToggle />
+            <ThemeToggle />
+            {bp === 'desktop' && !chatOpen ? (
+              <Tip label="Abrir chat">
+                <Button variant="ghost" size="icon" aria-label="Abrir chat" onClick={() => chat.openChat()}>
+                  <MessageCircle aria-hidden />
+                </Button>
+              </Tip>
+            ) : null}
+            <AvatarMenu />
+          </header>
+        )}
         <main
           id="main"
-          className="@container mx-auto w-full max-w-[1400px] flex-1 px-4 pb-24 pt-5 lg:px-6 lg:pt-6"
+          className={cn(
+            '@container',
+            phone
+              ? 'px-4 pb-[calc(140px+var(--safe-bottom))] pt-4'
+              : 'mx-auto w-full max-w-[1400px] flex-1 px-4 pb-24 pt-5 lg:px-6 lg:pt-6',
+          )}
         >
           {children}
         </main>
       </div>
 
-      {bp === 'desktop' ? (
+      {phone ? (
+        <>
+          <MobileChatBar />
+          <BottomTabs />
+        </>
+      ) : bp === 'desktop' ? (
         chatOpen ? (
           <aside
             aria-label="Chat"
