@@ -346,6 +346,7 @@ export interface Drafts {
 }
 
 export interface Goals {
+  accountId: string | null;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
   kind: Generated<string>;
@@ -480,6 +481,54 @@ export interface PensionPlans {
   name: string;
   ownerUserId: string | null;
   provider: string;
+  workspaceId: string;
+}
+
+export interface PlanAreas {
+  color: Generated<string>;
+  createdAt: Generated<Timestamp>;
+  id: Generated<string>;
+  name: string;
+  ownerUserId: string;
+  position: Generated<number>;
+  updatedAt: Generated<Timestamp>;
+  workspaceId: string;
+  year: number;
+}
+
+export interface PlanCheckins {
+  createdAt: Generated<Timestamp>;
+  date: string;
+  id: Generated<string>;
+  itemId: string;
+  note: string | null;
+  progressPct: number | null;
+  userId: string;
+  workspaceId: string;
+}
+
+export interface PlanItems {
+  areaId: string;
+  budgetCents: number | null;
+  costDate: string | null;
+  createdAt: Generated<Timestamp>;
+  doneAt: Timestamp | null;
+  endDate: string | null;
+  goalId: string | null;
+  habitPeriod: string | null;
+  habitTarget: number | null;
+  id: Generated<string>;
+  kind: Generated<string>;
+  nextStep: string | null;
+  notes: string | null;
+  ownerUserId: string;
+  recurrenceId: string | null;
+  seasonalItemId: string | null;
+  startDate: string | null;
+  status: Generated<string>;
+  title: string;
+  updatedAt: Generated<Timestamp>;
+  visibility: Generated<string>;
   workspaceId: string;
 }
 
@@ -639,6 +688,7 @@ export interface Transactions {
   installmentTotal: number | null;
   kind: Generated<string>;
   paysStatementId: string | null;
+  planItemId: string | null;
   recurrenceId: string | null;
   seasonalItemId: string | null;
   source: Generated<string>;
@@ -745,6 +795,9 @@ export interface DB {
   messages: Messages;
   pensionEntries: PensionEntries;
   pensionPlans: PensionPlans;
+  planAreas: PlanAreas;
+  planCheckins: PlanCheckins;
+  planItems: PlanItems;
   plannedCashflows: PlannedCashflows;
   projectionSnapshots: ProjectionSnapshots;
   pushSubscriptions: PushSubscriptions;

@@ -28,7 +28,8 @@ export async function lgpdRoutes(f: FastifyInstance, app: AppContext, guards: { 
           | 'cardStatements'
           | 'attachments'
           | 'allocationTargets'
-          | 'insights',
+          | 'insights'
+          | 'planCheckins',
       ) => tx.selectFrom(t).selectAll().where('workspaceId', '=', ws).execute();
       const user = await tx
         .selectFrom('authUser')
@@ -90,6 +91,19 @@ export async function lgpdRoutes(f: FastifyInstance, app: AppContext, guards: { 
         allocationTargets: await pick('allocationTargets'),
         goals: await pick('goals'),
         budgets: await pick('budgets'),
+        planAreas: await tx
+          .selectFrom('planAreas')
+          .selectAll()
+          .where('workspaceId', '=', ws)
+          .where('ownerUserId', '=', a.userId)
+          .execute(),
+        planItems: await tx
+          .selectFrom('planItems')
+          .selectAll()
+          .where('workspaceId', '=', ws)
+          .where('ownerUserId', '=', a.userId)
+          .execute(),
+        planCheckins: (await pick('planCheckins')).filter((c) => c.userId === a.userId),
         insights: await pick('insights'),
         attachments: (await pick('attachments')).map(({ storageKey, ...rest }) => (void storageKey, rest)),
         conversations: await tx

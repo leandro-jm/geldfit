@@ -150,7 +150,7 @@ export async function handleMessage(
     try {
       const doc = await processAttachment(app, actor, a.id, text || null);
       markers.push(
-        `[anexo:${a.id} nome="${a.filename}" tipo=${doc.doc_type} itens=${doc.transactions.length || doc.trades.length}]`,
+        `[anexo:${a.id} nome="${a.filename}" tipo=${doc.doc_type} itens=${doc.transactions.length || doc.trades.length || doc.plan_board?.length || 0}]`,
       );
     } catch (err) {
       markers.push(
@@ -451,7 +451,7 @@ export function routeTier(text: string, hasAttachments: boolean): ModelTier {
   const f = fold(text);
   if (f.length > 280) return 'large';
   if (
-    /\b(simul|e se|projec|carteira|investimento|dolar|insight|compar|por que|porque|analis|planej|meta|reserva|aloca|rebalance|fundo|cdi|ibov|desempenho|rentab|tendencia|evolucao|posso comprar|vale a pena|a vista|demitid|desligad|sem salario|comprometid|renda|parcelando|calendario|estoura|gastos anuais|aposent|previd|inss|independencia financeira)\w*/.test(
+    /\b(simul|e se|projec|carteira|investimento|dolar|insight|compar|por que|porque|analis|planej|meta|reserva|aloca|rebalance|fundo|cdi|ibov|desempenho|rentab|tendencia|evolucao|posso comprar|vale a pena|a vista|demitid|desligad|sem salario|comprometid|renda|parcelando|calendario|estoura|gastos anuais|aposent|previd|inss|independencia financeira|iniciativa|plano do ano|meu plano|habito)\w*/.test(
       f,
     )
   )

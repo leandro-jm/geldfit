@@ -60,6 +60,16 @@ O web é um PWA: no Android/desktop aparece **Configurações → App e notifica
 
 Para notificações push, gere as chaves com `npx web-push generate-vapid-keys` e preencha `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` e `VAPID_SUBJECT` (API e worker). Cada aparelho ativa em **Configurações → App e notificações**. Os lembretes seguem a ordem WhatsApp → push → e-mail; sugestões do assistente sem WhatsApp ficam na caixa da web e avisam por push. No iPhone (iOS 16.4+), o push só funciona com o app aberto pela Tela de Início.
 
+### Plano do Ano
+
+Em `/plano`, cada pessoa organiza o ano em áreas (carreira, saúde, finanças...) e iniciativas com prazo, próximo passo, hábito e custo. Dá para começar pela foto de um quadro no chat, contando ao assistente ou pelo modelo com seis áreas.
+
+- **Privacidade:** a iniciativa nasce privada (RLS por dono, inclusive no histórico) e pode ser compartilhada com o espaço, só para leitura e registro de progresso. A meta ligada a ela é do espaço e aparece para todos os membros.
+- **Projeção:** o custo previsto que ainda não virou lançamento entra no mês do gasto. Iniciativa ligada a recorrência ou item do calendário usa o valor de lá.
+- **Metas:** quando a iniciativa ligada a uma meta gasta, o dinheiro separado volta para a projeção, sem contar duas vezes. Se a meta fica numa conta de investimento (fora do saldo projetado), informe a conta na meta para o valor já guardado voltar também.
+- **Gasto variável:** lançamento ligado a uma iniciativa que não é hábito sai da média.
+- **Agente e MCP:** `get_plan`, `get_plan_item`, `get_plan_insights`, `simulate_plan` e as `draft_plan_*`, com prévia e confirmação.
+
 ### Dados de mercado
 
 O worker busca uma vez por dia, por ativo distinto em toda a base: CDI, Selic e IPCA (BCB/SGS), PTAX (BCB/Olinda), cotas de fundos (CVM, informe diário) e ações/FIIs/ETFs/BDRs/proventos/IBOV (brapi.dev — defina `BRAPI_TOKEN`; sem ele, IBOV e parte das cotações ficam indisponíveis).
@@ -146,7 +156,7 @@ O app continua no domínio de `APP_URL`. Para a landing ficar no domínio raiz, 
 O app expõe um servidor MCP em `${APP_URL}/api/mcp` (Streamable HTTP, sem sessão) para conectar o Claude, o ChatGPT e outros clientes compatíveis. As ferramentas ficam em [apps/api/src/mcp/tools.ts](apps/api/src/mcp/tools.ts) e rodam pelo mesmo `runTool` do agente, com RLS.
 
 - **Escopo `read` (sempre):** as ferramentas `read` do agente, sem `parse_attachment`, `remember` e `forget`, mais `list_upcoming`, `list_budgets` e `get_card_statement`.
-- **Escopo `write` (opcional, desligado por padrão no consentimento):** `draft_transactions`, `draft_transfer`, `draft_bill`, `draft_mark_paid`, `draft_card_payment`, `draft_edit`, `draft_delete` e `undo_last`, mais `list_drafts`, `confirm_draft` e `cancel_draft`. Quem é `viewer` no espaço nunca recebe essas ferramentas.
+- **Escopo `write` (opcional, desligado por padrão no consentimento):** `draft_transactions`, `draft_transfer`, `draft_bill`, `draft_mark_paid`, `draft_card_payment`, `draft_edit`, `draft_delete`, `draft_goal`, as `draft_plan_*` e `undo_last`, mais `list_drafts`, `confirm_draft` e `cancel_draft`. Quem é `viewer` no espaço nunca recebe essas ferramentas.
 - **Escrita em dois passos:** `draft_*` só cria a prévia e `confirm_draft` grava. O servidor não tem como provar que o "sim" veio da pessoa; por isso `confirm_draft` vai marcada como `destructiveHint`, para o cliente pedir aprovação.
 - **Conexões antigas** continuam só com leitura. Para lançar, é preciso desconectar e autorizar de novo.
 

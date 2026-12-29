@@ -8,6 +8,7 @@ import { FINANCE_TOOLS } from './tools-finance.js';
 import { MEMORY_TOOLS } from './tools-memory.js';
 import { PORTFOLIO_TOOLS } from './tools-portfolio.js';
 import { RETIREMENT_TOOLS } from './tools-retirement.js';
+import { YEAR_PLAN_TOOLS } from './tools-year-plan.js';
 import type { AgentTool } from './tool-kit.js';
 
 /** Conjunto fechado de ferramentas do agente (ordem fixa para o cache de prompt). */
@@ -21,6 +22,7 @@ export const TOOLS: AgentTool[] = [
   ...RETIREMENT_TOOLS,
   // novas ferramentas entram no fim: o prefixo das anteriores segue igual no cache de prompt
   ...MEMORY_TOOLS,
+  ...YEAR_PLAN_TOOLS,
 ] as AgentTool[];
 export const TOOLS_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 

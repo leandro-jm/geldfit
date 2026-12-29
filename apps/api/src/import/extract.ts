@@ -13,6 +13,7 @@ export const ExtractedDoc = z.object({
     'position_statement',
     'receipt',
     'boleto',
+    'plan_board',
     'unknown',
   ]),
   institution: z.string().nullable(),
@@ -83,6 +84,18 @@ export const ExtractedDoc = z.object({
     })
     .nullable()
     .optional(),
+  // Foto de um quadro de planejamento do ano (post-its, vision board, lista de metas)
+  plan_board: z
+    .array(
+      z.object({
+        area: z.string().describe('Título da coluna ou grupo (Carreira, Saúde...)'),
+        text: z.string().describe('Texto do cartão, como está escrito, em uma linha'),
+        when: z.string().nullable().describe('Mês ou período escrito no cartão ("Setembro", "Fev ou Mar")'),
+        costs_money: z.boolean().describe('true se o cartão tem marca de custo ($, valor)'),
+      }),
+    )
+    .nullable()
+    .optional(),
 });
 export type ExtractedDoc = z.infer<typeof ExtractedDoc>;
 
@@ -96,7 +109,8 @@ Regras:
 - Nunca copie número completo de cartão, CPF ou senha: use só os 4 últimos dígitos.
 - Não invente: campo ausente = null. Itens ilegíveis ficam com confidence baixa.
 - Em notas de corretagem, rateie as taxas totais entre as operações proporcionalmente ao valor.
-- Boleto ou conta a pagar (luz, água, telefone, condomínio, mensalidade): doc_type "boleto", sem itens em transactions; preencha payment com a linha digitável (só dígitos, sem pontos nem espaços), valor, vencimento e beneficiário. Fatura de cartão continua sendo "card_bill", mesmo que traga um boleto para pagamento.`;
+- Boleto ou conta a pagar (luz, água, telefone, condomínio, mensalidade): doc_type "boleto", sem itens em transactions; preencha payment com a linha digitável (só dígitos, sem pontos nem espaços), valor, vencimento e beneficiário. Fatura de cartão continua sendo "card_bill", mesmo que traga um boleto para pagamento.
+- Quadro ou lista de planejamento pessoal (post-its, colunas por área da vida, metas do ano): doc_type "plan_board", sem itens em transactions; um item em plan_board por cartão, com a área da coluna, o texto, o período e se há marca de custo. Título de coluna não é cartão.`;
 
 const MAX_TEXT = 180_000;
 

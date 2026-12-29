@@ -247,7 +247,7 @@ const cancelDraftTool = defineTool({
 // Ferramentas de leitura que não fazem sentido fora do chat ou que gravam algo direto
 const EXCLUDED = new Set(['parse_attachment', 'remember', 'forget']);
 
-/** Escrita do dia a dia. Lista explícita: uma ferramenta nova do agente não vaza para o MCP sozinha. */
+/** Escrita do dia a dia e do plano. Lista explícita: uma ferramenta nova do agente não vaza para o MCP sozinha. */
 const DAILY_WRITE = [
   'draft_transactions',
   'draft_transfer',
@@ -256,6 +256,15 @@ const DAILY_WRITE = [
   'draft_card_payment',
   'draft_edit',
   'draft_delete',
+  // metas e Plano do Ano
+  'draft_goal',
+  'draft_plan_items',
+  'draft_plan_template',
+  'draft_plan_item_edit',
+  'draft_plan_checkin',
+  'draft_plan_link',
+  'draft_plan_area',
+  'draft_plan_delete',
   'undo_last',
 ];
 

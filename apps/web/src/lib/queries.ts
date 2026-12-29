@@ -18,6 +18,7 @@ import type {
   Me,
   MonthlyFlow,
   PensionDTO,
+  PlanDTO,
   PortfolioDTO,
   ProjectionDTO,
   RecurrenceDTO,
@@ -117,6 +118,8 @@ export const useInsights = () => useWsQuery<InsightDTO[]>('/api/insights');
 export const useInsightMutes = () => useWsQuery<Array<{ rule: string }>>('/api/insights/mutes');
 export const useBudgets = () => useWsQuery<BudgetRow[]>('/api/budgets');
 export const useGoals = () => useWsQuery<GoalRow[]>('/api/goals');
+export const usePlan = (year: number | null) =>
+  useWsQuery<PlanDTO>(`/api/plan${year ? `?year=${year}` : ''}`);
 export const useAudit = (limit = 20) => useWsQuery<AuditRow[]>(`/api/audit?limit=${limit}`);
 export const useSettings = () => useWsQuery<SettingsResponse>('/api/settings');
 export const useMembers = () => useWsQuery<MembersResponse>('/api/members');

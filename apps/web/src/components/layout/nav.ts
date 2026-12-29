@@ -5,6 +5,7 @@ import {
   Download,
   Goal,
   LayoutDashboard,
+  LayoutGrid,
   LineChart,
   PiggyBank,
   Settings,
@@ -22,6 +23,7 @@ export type AppPath =
   | '/carteira'
   | '/recorrencias'
   | '/calendario'
+  | '/plano'
   | '/metas'
   | '/configuracoes'
   | '/assistente'
@@ -43,6 +45,7 @@ export const NAV: NavItem[] = [
   { to: '/contas', label: 'Contas e Cartões', icon: Wallet },
   { to: '/carteira', label: 'Carteira', icon: Briefcase },
   { to: '/recorrencias', label: 'Recorrências', icon: CalendarClock },
+  { to: '/plano', label: 'Plano do Ano', icon: LayoutGrid },
   { to: '/metas', label: 'Metas e Orçamentos', icon: Goal },
   { to: '/assistente', label: 'Assistente', icon: Sparkles },
   { to: '/configuracoes', label: 'Configurações', icon: Settings },

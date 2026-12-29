@@ -10,6 +10,7 @@ import {
   type DraftPreview,
 } from '@sf/shared';
 import { sql } from '@sf/db';
+import { resolvePlanItem } from '../domain/plan.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { createDraft } from '../domain/drafts.js';
 import { insertTransactions } from '../domain/ledger.js';
@@ -396,7 +397,7 @@ function summarizeRow(v: unknown): string | null {
   > | null;
   if (!row || typeof row !== 'object') return null;
   const parts = [
-    row.description ?? row.name,
+    row.description ?? row.name ?? row.title ?? row.note,
     row.amountCents ? formatBRL(Number(row.amountCents)) : null,
     row.date,
   ].filter(Boolean);
@@ -424,6 +425,10 @@ export const draftTransactionsTool = defineTool({
           card: z.string().nullish().describe('Cartão de crédito (nome). Omitir se for conta.'),
           category: z.string().nullish(),
           installments: z.number().int().min(1).max(48).nullish(),
+          plan_item: z
+            .string()
+            .nullish()
+            .describe('Iniciativa do Plano do Ano que este gasto realiza ("Orlando"), se o usuário indicou'),
         }),
       )
       .min(1)
@@ -455,6 +460,9 @@ export const draftTransactionsTool = defineTool({
         where = acc.name;
       }
       currencies.add(currency);
+      const planItem = it.plan_item
+        ? (await resolvePlanItem(ctx.tx, ctx.actor, it.plan_item, { today: ctx.today })).item
+        : null;
       const cat = await resolveCategory(ctx.tx, ws, {
         hint: it.category,
         description: it.description,
@@ -469,6 +477,7 @@ export const draftTransactionsTool = defineTool({
         categoryId: cat.id,
         description: it.description,
         installments: n,
+        planItemId: planItem?.id ?? null,
       });
       const hash = dedupeHash({
         accountId,
@@ -498,7 +507,7 @@ export const draftTransactionsTool = defineTool({
           direction: it.direction,
           category: cat.name,
           duplicate: dup,
-          note: `${where}; faturas de ${monthLabel(plan[0]!.statement.refMonth)} a ${monthLabel(plan[n - 1]!.statement.refMonth)}`,
+          note: `${where}${planItem ? ` · plano: ${planItem.title}` : ''}; faturas de ${monthLabel(plan[0]!.statement.refMonth)} a ${monthLabel(plan[n - 1]!.statement.refMonth)}`,
         });
       } else {
         previewItems.push({
@@ -509,7 +518,7 @@ export const draftTransactionsTool = defineTool({
           direction: it.direction,
           category: cat.name,
           duplicate: dup,
-          note: where,
+          note: planItem ? `${where} · plano: ${planItem.title}` : where,
         });
       }
     }
@@ -1399,6 +1408,10 @@ export const draftGoalTool = defineTool({
     saved: amountInput.nullish(),
     target_date: dateInput.nullish(),
     start_month: monthInput.nullish(),
+    account: z
+      .string()
+      .nullish()
+      .describe('Conta onde o dinheiro da meta fica guardado (nome), se o usuário disser'),
   }),
   async run(ctx, input) {
     const { parseAmount } = await import('@sf/shared');
@@ -1407,6 +1420,7 @@ export const draftGoalTool = defineTool({
     const saved = input.saved ? (parseAmount(input.saved) ?? 0) : 0;
     const startMonth = toMonth(input.start_month ?? null, ctx.today) ?? addMonths(startOfMonth(ctx.today), 1);
     const targetDate = input.target_date ? toDate(input.target_date, ctx.today, { future: true }) : null;
+    const account = input.account ? await resolveAccount(ctx.tx, ctx.actor.workspaceId, input.account) : null;
     const remaining = Math.max(0, targetCents - saved);
     const months = monthly > 0 ? Math.ceil(remaining / monthly) : null;
     const { goalPlan } = await import('@sf/shared');
@@ -1447,6 +1461,7 @@ export const draftGoalTool = defineTool({
           monthlyContributionCents: monthly,
           startMonth,
           targetDate,
+          ...(account ? { accountId: account.id } : {}),
         },
       },
       {

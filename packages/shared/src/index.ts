@@ -6,6 +6,7 @@ export * from './security.js';
 export * from './payments.js';
 export * from './purchase-math.js';
 export * from './goals.js';
+export * from './plan.js';
 export * from './retirement-math.js';
 export * from './commitment.js';
 export * from './agent.js';

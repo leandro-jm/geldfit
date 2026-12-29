@@ -25,6 +25,7 @@ import { PortfolioPage } from '@/pages/portfolio-page';
 import { RecurrencesPage } from '@/pages/recurrences-page';
 import { CalendarPage } from '@/pages/calendar-page';
 import { GoalsPage } from '@/pages/goals-page';
+import { PlanPage } from '@/pages/plan-page';
 import { PensionPage } from '@/pages/pension-page';
 import { ImportsPage, ImportReviewPage } from '@/pages/imports-page';
 import { SettingsPage } from '@/pages/settings-page';
@@ -58,6 +59,7 @@ const TITLES: Record<string, string> = {
   '/carteira': 'Carteira',
   '/recorrencias': 'Recorrências',
   '/calendario': 'Calendário anual',
+  '/plano': 'Plano do Ano',
   '/metas': 'Metas e Orçamentos',
   '/previdencia': 'Previdência',
   '/importacoes': 'Importações',
@@ -200,6 +202,7 @@ const routeTree = rootRoute.addChildren([
   page('/carteira', PortfolioPage),
   page('/recorrencias', RecurrencesPage),
   page('/calendario', CalendarPage),
+  page('/plano', PlanPage),
   page('/metas', GoalsPage),
   page('/previdencia', PensionPage),
   page('/importacoes', ImportsPage),

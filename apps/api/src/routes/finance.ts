@@ -11,6 +11,7 @@ import { workspaceToday } from '../domain/ledger.js';
 import { buildPortfolio } from '../domain/portfolio.js';
 import { computeProjection } from '../domain/projection.js';
 import { retirementScenario } from '../domain/retirement.js';
+import { defaultPlanYear, planItemDetail, yearPlan } from '../domain/plan.js';
 import { detectSeasonal, seasonalCalendar } from '../domain/seasonal.js';
 import { emergencyReserve, safeToSpend } from '../domain/forecast.js';
 import {
@@ -419,6 +420,21 @@ export async function financeRoutes(f: FastifyInstance, app: AppContext, guards:
         .execute(),
     ),
   );
+
+  // Plano do Ano (escritas pelas telas: POST /api/actions com os kinds plan_*)
+  f.get('/api/plan', pre, async (req) => {
+    const { year } = z
+      .object({ year: z.coerce.number().int().min(2000).max(2100).optional() })
+      .parse(req.query);
+    return inActor(app, req, async (tx, a) => {
+      const today = await workspaceToday(tx, a.workspaceId);
+      return yearPlan(tx, a, year ?? (await defaultPlanYear(tx, a, today)), today);
+    });
+  });
+  f.get('/api/plan/items/:id', pre, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    return inActor(app, req, (tx, a) => planItemDetail(tx, a, id));
+  });
 
   f.get('/api/audit', pre, async (req) => {
     const { limit } = z

@@ -66,6 +66,7 @@ export interface GoalRow {
   monthlyContributionCents: number;
   startMonth: string;
   targetDate: string | null;
+  accountId: string | null;
   status: 'active' | 'done' | 'cancelled';
   createdAt: string;
 }

@@ -65,6 +65,7 @@ export const parseAttachmentTool = defineTool({
           }
         : null,
       trades: doc.trades.length,
+      plan_board: doc.plan_board ?? null,
       sample: doc.transactions
         .slice(0, 5)
         .map((t) => `${t.date} ${t.description} ${formatBRL(t.amount_cents)} ${t.direction}`),
@@ -87,6 +88,11 @@ export const importAttachmentTool = defineTool({
   async run(ctx, input) {
     const { att, doc } = await loadDoc(ctx, input.attachment_id);
     const ws = ctx.actor.workspaceId;
+    if (doc.doc_type === 'plan_board')
+      throw new AppError(
+        422,
+        'É um quadro de planejamento: leia com parse_attachment e monte as iniciativas com draft_plan_items.',
+      );
 
     if (doc.doc_type === 'pension_statement' && doc.pension) {
       const p = doc.pension;

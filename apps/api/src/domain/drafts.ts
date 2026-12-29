@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   descriptionKey,
   normalizeDescription,
+  PLAN_COLORS,
   type Currency,
   type DraftDTO,
   type DraftPreview,
@@ -12,6 +13,15 @@ import type { Actor } from '../context.js';
 import { AppError, forbidden, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
 import { insertTransactions, materializeRecurrence, workspaceToday } from './ledger.js';
+import {
+  addPlanCheckin,
+  assertAccount,
+  assertOwnPlanRows,
+  assertPlanItem,
+  createPlanItems,
+  updatePlanArea,
+  updatePlanItem,
+} from './plan-write.js';
 import { PROFILE_PATCH_SCHEMA, upsertProfile } from './profile.js';
 import { computeProjection, projectionImpact } from './projection.js';
 import { resolveCategory } from './resolve.js';
@@ -35,6 +45,7 @@ const txItem = z.object({
   confidence: z.number().min(0).max(1).nullish(),
   status: z.enum(['posted', 'scheduled']).optional(),
   duplicate: z.boolean().optional(),
+  planItemId: uuid.nullish(),
 });
 
 const accountFields = z.object({
@@ -85,6 +96,39 @@ const goalFields = z.object({
   monthlyContributionCents: cents.nonnegative().default(0),
   startMonth: iso,
   targetDate: iso.nullish(),
+  /** Onde o dinheiro está guardado; omitido na edição, mantém o atual. */
+  accountId: uuid.nullish(),
+});
+
+// Plano do Ano
+const planItemFields = z.object({
+  title: z.string().min(1).max(120),
+  kind: z.enum(['project', 'habit', 'event', 'financial']),
+  status: z.enum(['planned', 'active', 'paused', 'done', 'cancelled']),
+  visibility: z.enum(['private', 'shared']),
+  startDate: iso.nullable(),
+  endDate: iso.nullable(),
+  nextStep: z.string().max(200).nullable(),
+  notes: z.string().max(1000).nullable(),
+  habitTarget: z.number().int().min(1).max(31).nullable(),
+  habitPeriod: z.enum(['week', 'month']).nullable(),
+  budgetCents: cents.nonnegative().nullable(),
+  costDate: iso.nullable(),
+  goalId: uuid.nullable(),
+  recurrenceId: uuid.nullable(),
+  seasonalItemId: uuid.nullable(),
+});
+const planAreaFields = z.object({
+  name: z.string().trim().min(1).max(40),
+  color: z.enum(PLAN_COLORS).optional(),
+  position: z.number().int().min(0).max(100).optional(),
+});
+/** Meta criada junto com a iniciativa: guarda o custo previsto até a data do gasto. */
+const planNewGoal = z.object({
+  savedCents: cents.nonnegative().default(0),
+  monthlyContributionCents: cents.nonnegative(),
+  startMonth: iso,
+  accountId: uuid.nullish(),
 });
 
 const seasonalEntry = z.object({
@@ -158,11 +202,22 @@ export const DRAFT_SCHEMAS = {
       accountId: uuid.optional(),
       cardId: uuid.optional(),
       status: z.enum(['posted', 'scheduled']).optional(),
+      planItemId: uuid.nullable().optional(),
     }),
     learnRule: z.object({ pattern: z.string().min(2), categoryId: uuid }).nullish(),
   }),
   delete: z.object({
-    entity: z.enum(['transactions', 'recurrences', 'accounts', 'cards', 'goals', 'budgets']),
+    entity: z.enum([
+      'transactions',
+      'recurrences',
+      'accounts',
+      'cards',
+      'goals',
+      'budgets',
+      'planItems',
+      'planAreas',
+      'planCheckins',
+    ]),
     ids: z.array(uuid).min(1).max(1000),
   }),
   settings: z.object({
@@ -232,6 +287,31 @@ export const DRAFT_SCHEMAS = {
       })
       .default({}),
   }),
+  plan_items: z.object({
+    year: z.number().int().min(2000).max(2100),
+    /** Áreas que podem não existir ainda (com a cor); as demais são criadas pelo nome citado no item. */
+    areas: z.array(planAreaFields).max(20).default([]),
+    items: z
+      .array(
+        planItemFields
+          .partial()
+          .required({ title: true })
+          .extend({ area: z.string().trim().min(1).max(40), newGoal: planNewGoal.nullish() }),
+      )
+      .max(80),
+  }),
+  plan_item: z.object({
+    id: uuid,
+    changes: planItemFields.partial().extend({ area: z.string().trim().min(1).max(40).optional() }),
+    newGoal: planNewGoal.nullish(),
+  }),
+  plan_area: z.object({ id: uuid, fields: planAreaFields.partial() }),
+  plan_checkin: z.object({
+    itemId: uuid,
+    dates: z.array(iso).min(1).max(31),
+    note: z.string().max(500).nullish(),
+    progressPct: z.number().int().min(0).max(100).nullish(),
+  }),
   undo: z.object({ auditId: z.number().int() }),
   // Perfil financeiro do próprio usuário (patch: só os campos informados mudam)
   financial_profile: PROFILE_PATCH_SCHEMA,
@@ -260,6 +340,10 @@ const DONE: Record<DraftKind, string> = {
   budget: 'Orçamento salvo.',
   goal: 'Meta salva.',
   seasonal: 'Calendário atualizado.',
+  plan_items: 'Plano atualizado.',
+  plan_item: 'Iniciativa atualizada.',
+  plan_area: 'Área atualizada.',
+  plan_checkin: 'Progresso registrado.',
   undo: 'Desfeito.',
   financial_profile: 'Perfil financeiro atualizado.',
 };
@@ -278,6 +362,8 @@ const AFFECTS_PROJECTION = new Set<DraftKind>([
   'mark_paid',
   'goal',
   'seasonal',
+  'plan_items',
+  'plan_item',
   'settings',
   'undo',
 ]);
@@ -443,6 +529,7 @@ async function applyDraft<K extends DraftKind>(
       const { items, source = 'chat' } = p as DraftPayload<'transactions'>;
       for (const i of items) {
         if (!i.accountId === !i.cardId) throw new AppError(422, 'Escolha uma conta ou um cartão.');
+        if (i.planItemId) await assertPlanItem(tx, actor, i.planItemId);
         if (source === 'manual' && !i.categoryId) i.categoryId = (await resolveCategory(tx, ws, i)).id;
       }
       return insertTransactions(
@@ -589,6 +676,11 @@ async function applyDraft<K extends DraftKind>(
           422,
           'Transferência não tem categoria nem troca de conta. Apague e faça de novo entre as contas certas.',
         );
+      if (t.changes.planItemId) {
+        await assertPlanItem(tx, actor, t.changes.planItemId);
+        if (before.some((b) => b.kind !== 'regular'))
+          throw new AppError(422, 'Transferência e pagamento de fatura não entram no plano.');
+      }
       if (t.changes.accountId || t.changes.cardId) {
         const target = t.changes.accountId ? await accountCurrency(tx, t.changes.accountId) : 'BRL';
         for (const b of before) {
@@ -669,6 +761,8 @@ async function applyDraft<K extends DraftKind>(
         .where('workspaceId', '=', ws)
         .execute();
       if (!rows.length) throw notFound();
+      if (table === 'planItems' || table === 'planAreas' || table === 'planCheckins')
+        await assertOwnPlanRows(tx, actor, table, rows);
       if (table === 'transactions') {
         // transferências saem em par
         const transferIds = (rows as Array<{ transferId: string | null }>)
@@ -1031,6 +1125,7 @@ async function applyDraft<K extends DraftKind>(
     }
     case 'goal': {
       const t = p as DraftPayload<'goal'>;
+      if (t.fields.accountId) await assertAccount(tx, ws, t.fields.accountId);
       if (t.mode === 'create') {
         const row = await tx
           .insertInto('goals')
@@ -1132,13 +1227,32 @@ async function applyDraft<K extends DraftKind>(
       await syncSeasonalPlanned(tx, ws, today);
       return [id];
     }
+    case 'plan_items':
+      return createPlanItems(tx, actor, p as DraftPayload<'plan_items'>, draftId);
+    case 'plan_item':
+      return updatePlanItem(tx, actor, p as DraftPayload<'plan_item'>, draftId);
+    case 'plan_area':
+      return updatePlanArea(tx, actor, p as DraftPayload<'plan_area'>, draftId);
+    case 'plan_checkin':
+      return addPlanCheckin(tx, actor, p as DraftPayload<'plan_checkin'>, draftId);
     case 'undo':
       return undoAudit(tx, actor, (p as DraftPayload<'undo'>).auditId, draftId);
   }
   throw new AppError(400, `Tipo de rascunho desconhecido: ${String(kind)}`);
 }
 
-const UNDOABLE = new Set(['transactions', 'recurrences', 'accounts', 'cards', 'goals', 'budgets', 'trades']);
+const UNDOABLE = new Set([
+  'transactions',
+  'recurrences',
+  'accounts',
+  'cards',
+  'goals',
+  'budgets',
+  'trades',
+  'planItems',
+  'planAreas',
+  'planCheckins',
+]);
 
 /** Desfaz uma entrada de auditoria (create → apaga; update → restaura; delete → recria). */
 async function accountCurrency(tx: Tx, accountId: string): Promise<Currency> {
@@ -1167,10 +1281,21 @@ async function undoAudit(tx: Tx, actor: Actor, auditId: number, draftId: string 
   if (!UNDOABLE.has(entry.entity))
     throw new AppError(422, 'Esta ação não pode ser desfeita automaticamente.');
   const table = entry.entity as
-    'transactions' | 'recurrences' | 'accounts' | 'cards' | 'goals' | 'budgets' | 'trades';
+    | 'transactions'
+    | 'recurrences'
+    | 'accounts'
+    | 'cards'
+    | 'goals'
+    | 'budgets'
+    | 'trades'
+    | 'planItems'
+    | 'planAreas'
+    | 'planCheckins';
   const asRows = (v: unknown): Array<Record<string, unknown>> =>
     (Array.isArray(v) ? v : v ? [v] : []) as Array<Record<string, unknown>>;
   const touched: string[] = [];
+  if (table === 'planAreas' && entry.action === 'create' && entry.entityId)
+    await assertOwnPlanRows(tx, actor, table, [{ id: entry.entityId, ownerUserId: actor.userId }]);
 
   if (entry.action === 'create') {
     const after = entry.after as Record<string, unknown> | Array<Record<string, unknown>> | null;
@@ -1228,7 +1353,7 @@ async function undoAudit(tx: Tx, actor: Actor, auditId: number, draftId: string 
 function reviveRow(row: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(row)) {
-    if (k === 'createdAt' || k === 'updatedAt' || k === 'archivedAt' || k === 'pausedAt')
+    if (k === 'createdAt' || k === 'updatedAt' || k === 'archivedAt' || k === 'pausedAt' || k === 'doneAt')
       out[k] = v ? new Date(String(v)) : null;
     else out[k] = v;
   }

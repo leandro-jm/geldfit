@@ -32,6 +32,8 @@ export interface NewTransaction {
   transferId?: string | null;
   paysStatementId?: string | null;
   recurrenceId?: string | null;
+  /** Iniciativa do Plano do Ano que este gasto realiza. */
+  planItemId?: string | null;
 }
 
 export async function workspaceToday(tx: Tx, ws: string): Promise<ISODate> {
@@ -108,6 +110,7 @@ export async function insertTransactions(
       transferId: it.transferId ?? null,
       paysStatementId: it.paysStatementId ?? null,
       recurrenceId: it.recurrenceId ?? null,
+      planItemId: it.planItemId ?? null,
       installmentGroupId: group,
       installmentN: r.n,
       installmentTotal: n > 1 ? n : null,
@@ -176,6 +179,7 @@ async function reconcileWithScheduled(
       amountCents: it.amountCents,
       source: it.source ?? before.source,
       attachmentId: it.attachmentId ?? before.attachmentId,
+      planItemId: it.planItemId ?? before.planItemId,
     })
     .where('id', '=', id)
     .returningAll()

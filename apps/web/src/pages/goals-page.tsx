@@ -10,7 +10,7 @@ import {
   startOfMonth,
   type GoalPlan,
 } from '@sf/shared';
-import { useAction, useBudgets, useCategories, useCategorySpend, useGoals } from '@/lib/queries';
+import { useAccounts, useAction, useBudgets, useCategories, useCategorySpend, useGoals } from '@/lib/queries';
 import { useWorkspace } from '@/lib/workspace';
 import { todayLocalISO } from '@/lib/utils';
 import type { BudgetRow, GoalRow } from '@/lib/types';
@@ -35,6 +35,7 @@ const toInput = (c: number) => (c / 100).toFixed(2).replace('.', ',');
 
 function GoalForm({ goal, open, onClose }: { goal: GoalRow | null; open: boolean; onClose: () => void }) {
   const action = useAction();
+  const accounts = useAccounts();
   const [f, setF] = useState({
     name: '',
     kind: 'other' as GoalRow['kind'],
@@ -43,6 +44,7 @@ function GoalForm({ goal, open, onClose }: { goal: GoalRow | null; open: boolean
     monthly: '0',
     startMonth: startOfMonth(todayLocalISO()),
     targetDate: '',
+    accountId: '',
   });
   useEffect(() => {
     if (!open) return;
@@ -56,6 +58,7 @@ function GoalForm({ goal, open, onClose }: { goal: GoalRow | null; open: boolean
             monthly: toInput(goal.monthlyContributionCents),
             startMonth: goal.startMonth,
             targetDate: goal.targetDate ?? '',
+            accountId: goal.accountId ?? '',
           }
         : {
             name: '',
@@ -65,6 +68,7 @@ function GoalForm({ goal, open, onClose }: { goal: GoalRow | null; open: boolean
             monthly: '0',
             startMonth: startOfMonth(todayLocalISO()),
             targetDate: '',
+            accountId: '',
           },
     );
   }, [open, goal]);
@@ -101,6 +105,7 @@ function GoalForm({ goal, open, onClose }: { goal: GoalRow | null; open: boolean
             monthlyContributionCents: monthly,
             startMonth: startOfMonth(f.startMonth),
             targetDate: f.targetDate || null,
+            accountId: f.accountId || null,
           },
         },
       });
@@ -208,6 +213,25 @@ function GoalForm({ goal, open, onClose }: { goal: GoalRow | null; open: boolean
             value={f.targetDate}
             onChange={(e) => setF({ ...f, targetDate: e.target.value })}
           />
+        </Field>
+        <Field
+          label="Onde está guardado"
+          htmlFor="g-account"
+          className="col-span-2"
+          hint="Conta de investimento fica fora do saldo projetado até a iniciativa do plano usar o dinheiro."
+        >
+          <Select
+            id="g-account"
+            value={f.accountId}
+            onChange={(e) => setF({ ...f, accountId: e.target.value })}
+          >
+            <option value="">Não informado</option>
+            {(accounts.data ?? []).map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </Select>
         </Field>
       </div>
     </ResponsiveDialog>

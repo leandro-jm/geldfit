@@ -50,6 +50,7 @@ const instructions = (canWrite: boolean) =>
       : [
           'Esta conexão é somente leitura: para lançar por aqui, o usuário precisa desconectar e conectar de novo, permitindo lançamentos na autorização (e ter permissão de edição no espaço). Também dá para lançar no app ou no WhatsApp do Saúde Financeira.',
         ]),
+    'Plano do Ano (áreas da vida, iniciativas, hábitos e custos): get_plan, get_plan_item e get_plan_insights para consultar, simulate_plan para testar mudanças sem gravar. Iniciativas são privadas, salvo as compartilhadas com o espaço.',
     'Use get_projection, get_safe_to_spend, evaluate_purchase e get_income_commitment para perguntas sobre o futuro; os cálculos já vêm prontos, não refaça as contas.',
     'Não recomende compra ou venda de ativos específicos (Resolução CVM 19): descreva fatos da carteira, sem indicar o que fazer.',
   ].join(' ');

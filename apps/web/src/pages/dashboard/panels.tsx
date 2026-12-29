@@ -516,7 +516,8 @@ export function MonthDetail({ data, month }: { data: ProjectionDTO; month: strin
     ['Saídas', m.expenseCents, 'out'],
     ['Faturas', m.cardBillsCents, 'out'],
     ['Variável estimado', m.variableCents, 'out'],
-    ['Metas', m.goalsCents, 'out'],
+    // negativo: o mês usa mais dinheiro de metas do que guarda
+    m.goalsCents < 0 ? ['Usado das metas', -m.goalsCents, 'in'] : ['Metas', m.goalsCents, 'out'],
   ];
   return (
     <div className="mt-3 rounded-xl border bg-subtle/60 p-3" data-testid="month-detail">
