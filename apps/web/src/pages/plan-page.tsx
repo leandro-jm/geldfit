@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  History,
   Info,
   LayoutGrid,
   MoreVertical,
@@ -34,7 +35,7 @@ import {
   type PlanKind,
   type PlanStatus,
 } from '@sf/shared';
-import { useAction, usePlan } from '@/lib/queries';
+import { useAction, usePlan, usePlanItemDetail } from '@/lib/queries';
 import { useWorkspace } from '@/lib/workspace';
 import { cn, todayLocalISO } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -83,6 +84,7 @@ function when(i: PlanItemDTO): string | null {
 function ItemCard({
   item,
   color,
+  onOpen,
   onEdit,
   onCheckin,
   onDelete,
@@ -92,6 +94,7 @@ function ItemCard({
 }: {
   item: PlanItemDTO;
   color: string;
+  onOpen: () => void;
   onEdit: () => void;
   onCheckin: () => void;
   onDelete: () => void;
@@ -104,14 +107,25 @@ function ItemCard({
   const closed = item.status === 'done' || item.status === 'cancelled';
   return (
     <li
-      className={cn('rounded-xl border border-l-4 bg-card p-3', closed && 'opacity-75')}
+      className={cn(
+        'relative rounded-xl border border-l-4 bg-card p-3 hover:bg-subtle',
+        closed && 'opacity-75',
+      )}
       style={{ borderLeftColor: color }}
       data-testid="plan-item"
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className={cn('text-sm font-medium', item.status === 'cancelled' && 'line-through')}>
-            {item.title}
+            {/* o ::after estende o toque ao cartão inteiro */}
+            <button
+              type="button"
+              className="text-left after:absolute after:inset-0 after:rounded-xl"
+              aria-haspopup="dialog"
+              onClick={onOpen}
+            >
+              {item.title}
+            </button>
           </p>
           <p className="mt-0.5 text-[12.5px] text-muted-foreground">
             {[PLAN_KINDS[item.kind], date].filter(Boolean).join(' · ')}
@@ -123,7 +137,7 @@ function ItemCard({
               <Button
                 variant="ghost"
                 size="icon"
-                className="-mr-1.5 -mt-1.5 size-8"
+                className="relative z-10 -mr-1.5 -mt-1.5 size-8"
                 aria-label={`Ações de ${item.title}`}
               >
                 <MoreVertical aria-hidden />
@@ -132,6 +146,9 @@ function ItemCard({
             <MenuContent align="end">
               <MenuItem onSelect={onCheckin}>
                 <Check aria-hidden /> Registrar progresso
+              </MenuItem>
+              <MenuItem onSelect={onOpen}>
+                <History aria-hidden /> Ver histórico
               </MenuItem>
               {item.mine ? (
                 <>
@@ -725,6 +742,163 @@ function CheckinForm({ item, onClose }: { item: PlanItemDTO | null; onClose: () 
   );
 }
 
+function ItemHistory({
+  item,
+  canWrite,
+  onDelete,
+}: {
+  item: PlanItemDTO;
+  canWrite: boolean;
+  onDelete: (id: string, date: string) => void;
+}) {
+  const q = usePlanItemDetail(item.id);
+  if (q.error && !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data)
+    return <Skeleton className="h-32 rounded-xl" aria-busy="true" aria-label="Carregando o histórico" />;
+  const { checkins, transactions } = q.data;
+  const today = todayLocalISO();
+  return (
+    <div className="space-y-5">
+      <section aria-labelledby="ph-checkins">
+        <h3 id="ph-checkins" className="mb-2 text-sm font-semibold">
+          Histórico de progresso
+        </h3>
+        {checkins.length ? (
+          <ol className="ml-1 border-l" data-testid="plan-history">
+            {checkins.map((c) => (
+              <li key={c.id} className="relative flex items-start gap-2 pb-3 pl-4 last:pb-0">
+                <span
+                  aria-hidden
+                  className="absolute -left-[5px] top-1.5 size-[9px] rounded-full bg-primary ring-2 ring-card"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-x-2 text-[13px]">
+                    <span className="tnum font-medium">{formatDateBR(c.date)}</span>
+                    {c.progressPct !== null ? <Badge tone="outline">{c.progressPct}%</Badge> : null}
+                    {!c.mine && c.author ? <span className="text-muted-foreground">{c.author}</span> : null}
+                  </p>
+                  <p className={cn('mt-0.5 break-words text-[13px]', !c.note && 'text-muted-foreground')}>
+                    {c.note ?? 'Sem anotação'}
+                  </p>
+                </div>
+                {c.mine && canWrite ? (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="-mt-1.5 size-8"
+                    aria-label={`Apagar o registro de ${formatDateBR(c.date)}`}
+                    onClick={() => onDelete(c.id, c.date)}
+                  >
+                    <Trash2 aria-hidden />
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-[13px] text-muted-foreground">Nenhum registro ainda.</p>
+        )}
+        {item.checkins > checkins.length ? (
+          <p className="mt-2 text-[12.5px] text-muted-foreground">
+            Mostrando os {checkins.length} mais recentes de {item.checkins}.
+          </p>
+        ) : null}
+      </section>
+      {transactions.length ? (
+        <section aria-labelledby="ph-tx">
+          <h3 id="ph-tx" className="mb-1 text-sm font-semibold">
+            Lançamentos ligados
+          </h3>
+          <ul className="divide-y">
+            {transactions.map((t) => (
+              <li key={t.id} className="flex items-baseline gap-3 py-2 text-[13px]">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words">{t.description}</p>
+                  <p className="text-[12.5px] text-muted-foreground">
+                    {formatDateBR(t.date)}
+                    {t.status !== 'posted' || t.date > today ? ' · agendado' : ''}
+                  </p>
+                </div>
+                <span className="shrink-0 font-medium">
+                  {t.direction === 'in' ? '+' : null}
+                  <Money cents={t.amountBrlCents} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+/** Detalhes da iniciativa: situação, custo, histórico de progresso e lançamentos. */
+function ItemDetail({
+  item,
+  open,
+  canWrite,
+  onClose,
+  onCheckin,
+  onDeleteCheckin,
+}: {
+  item: PlanItemDTO | null;
+  open: boolean;
+  canWrite: boolean;
+  onClose: () => void;
+  onCheckin: () => void;
+  onDeleteCheckin: (id: string, date: string) => void;
+}) {
+  if (!item) return null;
+  const used = item.spentCents + item.scheduledCents;
+  return (
+    <ResponsiveDialog
+      open={open}
+      onOpenChange={(o) => !o && onClose()}
+      title={item.title}
+      description={[
+        PLAN_KINDS[item.kind],
+        PLAN_STATUS[item.status],
+        item.progressPct !== null ? `${item.progressPct}% pronto` : null,
+        when(item),
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      footer={
+        canWrite ? (
+          <Button onClick={onCheckin}>
+            <Check aria-hidden /> Registrar progresso
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="space-y-5">
+        {item.nextStep || item.notes || item.budgetCents || used ? (
+          <div className="space-y-1.5 text-[13px]">
+            {item.nextStep ? (
+              <p>
+                <span className="text-muted-foreground">Próximo passo:</span> {item.nextStep}
+              </p>
+            ) : null}
+            {item.budgetCents || used ? (
+              <p>
+                <span className="text-muted-foreground">Gasto e agendado:</span> <Money cents={used} />
+                {item.budgetCents ? (
+                  <>
+                    {' '}
+                    de <Money cents={item.budgetCents} /> previstos
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+            {item.notes ? <p className="whitespace-pre-wrap break-words">{item.notes}</p> : null}
+          </div>
+        ) : null}
+        <ItemHistory key={item.id} item={item} canWrite={canWrite} onDelete={onDeleteCheckin} />
+      </div>
+    </ResponsiveDialog>
+  );
+}
+
 function Start({ year, canWrite }: { year: number; canWrite: boolean }) {
   const action = useAction();
   const template = async () => {
@@ -766,8 +940,9 @@ export function PlanPage() {
   const [view, setView] = useState<'quadro' | 'ano'>('quadro');
   const [form, setForm] = useState<{ item: PlanItemDTO | null; areaId: string | null } | null>(null);
   const [checkin, setCheckin] = useState<PlanItemDTO | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{
-    entity: 'planItems' | 'planAreas';
+    entity: 'planItems' | 'planAreas' | 'planCheckins';
     id: string;
     name: string;
   } | null>(null);
@@ -921,6 +1096,7 @@ export function PlanPage() {
                             item={i}
                             color={COLOR[a.color]}
                             canWrite={canWrite}
+                            onOpen={() => setDetailId(i.id)}
                             onEdit={() => setForm({ item: i, areaId: i.areaId })}
                             onCheckin={() => setCheckin(i)}
                             onDelete={() => setRemoving({ entity: 'planItems', id: i.id, name: i.title })}
@@ -952,6 +1128,17 @@ export function PlanPage() {
           />
         </>
       )}
+      {/* um diálogo por vez: registrar ou apagar esconde os detalhes, que voltam ao fechar */}
+      <ItemDetail
+        item={plan?.items.find((i) => i.id === detailId) ?? null}
+        open={!checkin && !removing}
+        canWrite={canWrite}
+        onClose={() => setDetailId(null)}
+        onCheckin={() => setCheckin(plan?.items.find((i) => i.id === detailId) ?? null)}
+        onDeleteCheckin={(id, date) =>
+          setRemoving({ entity: 'planCheckins', id, name: `o registro de ${formatDateBR(date)}` })
+        }
+      />
       <CheckinForm item={checkin} onClose={() => setCheckin(null)} />
       <ConfirmDialog
         open={Boolean(removing)}

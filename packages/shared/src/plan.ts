@@ -75,6 +75,26 @@ export interface PlanItemDTO {
   checkins: number;
 }
 
+/** Histórico de uma iniciativa: registros de progresso e lançamentos ligados, do mais recente ao mais antigo. */
+export interface PlanItemDetailDTO {
+  checkins: Array<{
+    id: string;
+    date: ISODate;
+    note: string | null;
+    progressPct: number | null;
+    author: string | null;
+    mine: boolean;
+  }>;
+  transactions: Array<{
+    id: string;
+    date: ISODate;
+    description: string;
+    amountBrlCents: Cents;
+    direction: 'in' | 'out';
+    status: string;
+  }>;
+}
+
 export type PlanInsightRule =
   | 'below_floor'
   | 'month_concentration'

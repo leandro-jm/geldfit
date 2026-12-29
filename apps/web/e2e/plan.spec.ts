@@ -11,9 +11,13 @@ test('Plano do Ano: modelo, iniciativa com custo, progresso, visão do ano e cel
   const year = new Date().getFullYear() + 1;
   await page.goto('/plano');
   await expect(page.getByRole('heading', { name: 'Plano do Ano', level: 1 })).toBeVisible();
-  while (!(await page.getByText(String(year), { exact: true }).isVisible()))
+  // o ano inicial depende da data de hoje; espera carregar antes de decidir se avança
+  const template = page.getByRole('button', { name: 'Usar o modelo com seis áreas' });
+  await expect(template).toBeVisible();
+  if (!(await page.getByText(String(year), { exact: true }).isVisible()))
     await page.getByRole('button', { name: 'Próximo ano' }).click();
-  await page.getByRole('button', { name: 'Usar o modelo com seis áreas' }).click();
+  await expect(page.getByText(String(year), { exact: true })).toBeVisible();
+  await template.click();
   await expect(page.getByTestId('plan-item')).toHaveCount(20);
 
   await page.getByRole('button', { name: 'Nova iniciativa em Viagem' }).click();
@@ -30,11 +34,33 @@ test('Plano do Ano: modelo, iniciativa com custo, progresso, visão do ano e cel
   await expect(page.getByTestId('plan-item').filter({ hasText: 'Academia' })).toContainText('1 de 3');
   await expect(page.locator('[role=dialog]')).toHaveCount(0);
 
-  const axe = async (where: string) => {
-    const r = await new AxeBuilder({ page }).include('main').withTags(['wcag2a', 'wcag2aa']).analyze();
+  const axe = async (where: string, root = 'main') => {
+    const r = await new AxeBuilder({ page }).include(root).withTags(['wcag2a', 'wcag2aa']).analyze();
     const bad = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
     expect(bad.map((v) => `${where}: ${v.id} ${v.nodes[0]?.html}`)).toEqual([]);
   };
+  // histórico: abre pelo cartão, registra de dentro, volta aos detalhes e apaga
+  await card.getByRole('button', { name: 'Praia em família', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Nenhum registro ainda.');
+  await dialog.getByRole('button', { name: 'Registrar progresso' }).click();
+  await page.getByLabel('Quanto está pronto (%)').fill('40');
+  await page.getByLabel('O que avançou (opcional)').fill('Pousada reservada');
+  await page.getByRole('button', { name: 'Registrar', exact: true }).click();
+  const history = page.getByTestId('plan-history');
+  await expect(history).toContainText('40%');
+  await expect(history).toContainText('Pousada reservada');
+  await expect(dialog).toContainText('40% pronto');
+  await page.waitForTimeout(300);
+  await axe('histórico', '[role=dialog]');
+  await page.screenshot({ path: `${SHOTS}plano-historico.png` });
+  await dialog.getByRole('button', { name: /^Apagar o registro de/ }).click();
+  await page.getByRole('button', { name: 'Apagar', exact: true }).click();
+  await expect(dialog).toContainText('Nenhum registro ainda.');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[role=dialog]')).toHaveCount(0);
+  await expect(card).not.toContainText('40%');
+
   const extra = await page.request.post('/api/actions', {
     headers: { 'x-workspace-id': workspaceId },
     data: {
@@ -76,4 +102,9 @@ test('Plano do Ano: modelo, iniciativa com custo, progresso, visão do ano e cel
   await page.getByRole('button', { name: 'Quadro', exact: true }).click();
   await expectNoHorizontalScroll(page, 'plano quadro@360');
   await page.screenshot({ path: `${SHOTS}plano-360.png` });
+  await page.getByRole('button', { name: 'Ações de Academia' }).click();
+  await page.getByRole('menuitem', { name: 'Ver histórico' }).click();
+  await expect(page.getByTestId('plan-history').getByRole('listitem')).toHaveCount(1);
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${SHOTS}plano-historico-360.png` });
 });
