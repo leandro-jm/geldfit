@@ -40,6 +40,15 @@ export interface PlanHabitDTO {
   previous: number | null;
 }
 
+export interface PlanSubtaskDTO {
+  id: string;
+  title: string;
+  dueDate: ISODate | null;
+  done: boolean;
+}
+/** Limite de subtarefas por iniciativa. */
+export const PLAN_MAX_SUBTASKS = 50;
+
 export interface PlanItemDTO {
   id: string;
   areaId: string;
@@ -75,6 +84,7 @@ export interface PlanItemDTO {
   progressPct: number | null;
   lastActivity: ISODate;
   checkins: number;
+  subtasks: PlanSubtaskDTO[];
 }
 
 /** Histórico de uma iniciativa: registros de progresso e lançamentos ligados, do mais recente ao mais antigo. */
@@ -103,6 +113,7 @@ export type PlanInsightRule =
   | 'goal_behind'
   | 'over_budget'
   | 'overdue'
+  | 'subtask_overdue'
   | 'stalled'
   | 'habit_behind'
   | 'missing_cost'

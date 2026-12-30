@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { addMonths, startOfMonth, type DraftDTO } from '@sf/shared';
+import { addDays, addMonths, startOfMonth, type DraftDTO } from '@sf/shared';
 import { runTool } from '../src/agent/orchestrator.js';
 import type { Actor, AppContext } from '../src/context.js';
 import { confirmDraft } from '../src/domain/drafts.js';
@@ -401,6 +401,51 @@ describe.skipIf(!hasDb)('Plano do Ano', () => {
     expect(p.areas[0].items.map((i: Any) => i.end)).toEqual([`10/09/${y}`, `30/09/${y}`]);
   });
 
+  it('subtarefas: criar junto, adicionar, concluir sem citar a iniciativa, editar, apagar e desfazer', async () => {
+    await trip({
+      subtasks: [{ title: 'Tirar passaporte', due: addMonths(m0, 2) }, { title: 'Pedir visto' }],
+    });
+    const list = async () => (await read('get_plan_item', { item: 'orlando' })).subtask_list as Any[];
+    expect((await list()).map((s) => s.title)).toEqual(['Tirar passaporte', 'Pedir visto']);
+    await write('draft_plan_subtasks', {
+      action: 'add',
+      item: 'orlando',
+      add: [{ title: 'Comprar passagens' }],
+    });
+    expect((await list()).at(-1).title).toBe('Comprar passagens');
+
+    const r = await write('draft_plan_subtasks', { action: 'complete', subtasks: ['passaporte'] });
+    expect(r.draft!.preview.summary).toContain('faltam 2');
+    const item = await read('get_plan_item', { item: 'orlando' });
+    expect(item).toMatchObject({ status: 'Em andamento', subtasks: '1 de 3 feitas' });
+    await write('undo_last', {});
+    expect((await list()).filter((s) => s.done)).toEqual([]);
+
+    await write('draft_plan_subtasks', { action: 'edit', subtasks: ['visto'], new_title: 'Visto americano' });
+    await write('draft_plan_subtasks', { action: 'delete', subtasks: ['visto americano', 'passagens'] });
+    expect(await list()).toHaveLength(1);
+    await write('undo_last', {});
+    expect((await list()).map((s) => s.title)).toEqual([
+      'Tirar passaporte',
+      'Visto americano',
+      'Comprar passagens',
+    ]);
+    expect((await call('draft_plan_subtasks', { action: 'complete', subtasks: ['mala'] })).isError).toBe(
+      true,
+    );
+  });
+
+  it('subtarefa vencida vira aviso; concluída, some', async () => {
+    await trip({ subtasks: [{ title: 'Seguro', due: addDays(today, -1) }] });
+    const rules = async () => {
+      const p = await env.as(actor.userId, (tx) => yearPlan(tx, actor, year, today));
+      return p.insights.map((i) => i.rule);
+    };
+    expect(await rules()).toContain('subtask_overdue');
+    await write('draft_plan_subtasks', { action: 'complete', item: 'orlando', subtasks: ['seguro'] });
+    expect(await rules()).not.toContain('subtask_overdue');
+  });
+
   describe('privacidade', () => {
     let other: Actor;
     beforeEach(async () => {
@@ -433,6 +478,34 @@ describe.skipIf(!hasDb)('Plano do Ano', () => {
           tx.updateTable('planItems').set({ title: 'x' }).where('id', '=', id).returningAll().execute(),
         ),
       ).resolves.toEqual([]);
+    });
+
+    it('subtarefa: privada não aparece; na compartilhada o membro marca, mas não muda nem apaga', async () => {
+      await trip({ subtasks: [{ title: 'Pedir visto' }] });
+      const rows = () => env.as(other.userId, (tx) => tx.selectFrom('planSubtasks').selectAll().execute());
+      expect(await rows()).toEqual([]);
+      await write('draft_plan_item_edit', { item: 'orlando', shared: true });
+      expect(await rows()).toHaveLength(1);
+      await write('draft_plan_subtasks', { action: 'complete', subtasks: ['visto'] }, other);
+      expect((await rows())[0]!.doneAt).toBeTruthy();
+      const tryAs = async (input: object) => {
+        const r = await call('draft_plan_subtasks', { item: 'orlando', ...input }, other);
+        if (r.isError) return 'recusado';
+        return env
+          .as(other.userId, (tx) => confirmDraft(tx, other, r.draft!.id))
+          .then(
+            () => 'gravou',
+            () => 'recusado',
+          );
+      };
+      expect(await tryAs({ action: 'add', add: [{ title: 'x' }] })).toBe('recusado');
+      expect(await tryAs({ action: 'edit', subtasks: ['visto'], new_title: 'x' })).toBe('recusado');
+      expect(await tryAs({ action: 'delete', subtasks: ['visto'] })).toBe('recusado');
+      expect((await rows()).map((s) => s.title)).toEqual(['Pedir visto']);
+      const log = await env.as(actor.userId, (tx) =>
+        tx.selectFrom('auditLog').select('id').where('entity', '=', 'planSubtasks').execute(),
+      );
+      expect(log).toEqual([]);
     });
 
     it('usuário de outro espaço não enxerga nem liga lançamento à iniciativa', async () => {

@@ -65,6 +65,7 @@ Para notificações push, gere as chaves com `npx web-push generate-vapid-keys` 
 Em `/plano`, cada pessoa organiza o ano em áreas (carreira, saúde, finanças...) e iniciativas com prazo, próximo passo, hábito e custo. Dá para começar pela foto de um quadro no chat, contando ao assistente ou pelo modelo com seis áreas.
 
 - **Privacidade:** a iniciativa nasce privada (RLS por dono, inclusive no histórico) e pode ser compartilhada com o espaço, só para leitura e registro de progresso. A meta ligada a ela é do espaço e aparece para todos os membros.
+- **Subtarefas:** cada iniciativa tem uma lista de passos, com prazo opcional. Só o dono cria, edita e apaga; na compartilhada, os membros que escrevem no espaço também marcam como feitas.
 - **Projeção:** o custo previsto que ainda não virou lançamento entra no mês do gasto, ou dividido em parcelas mensais iguais (número de meses, início e fim). Lançamento ligado abate a parcela do próprio mês e, se sobrar, as mais antigas. Iniciativa ligada a recorrência ou item do calendário usa o valor de lá.
 - **Metas:** quando a iniciativa ligada a uma meta gasta, o dinheiro separado volta para a projeção, sem contar duas vezes. Se a meta fica numa conta de investimento (fora do saldo projetado), informe a conta na meta para o valor já guardado voltar também.
 - **Gasto variável:** lançamento ligado a uma iniciativa que não é hábito sai da média.

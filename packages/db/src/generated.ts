@@ -533,6 +533,18 @@ export interface PlanItems {
   workspaceId: string;
 }
 
+export interface PlanSubtasks {
+  createdAt: Generated<Timestamp>;
+  doneAt: Timestamp | null;
+  dueDate: string | null;
+  id: Generated<string>;
+  itemId: string;
+  position: Generated<number>;
+  title: string;
+  updatedAt: Generated<Timestamp>;
+  workspaceId: string;
+}
+
 export interface PlannedCashflows {
   amountCents: number;
   createdAt: Generated<Timestamp>;
@@ -798,6 +810,7 @@ export interface DB {
   pensionPlans: PensionPlans;
   planAreas: PlanAreas;
   planCheckins: PlanCheckins;
+  planSubtasks: PlanSubtasks;
   planItems: PlanItems;
   plannedCashflows: PlannedCashflows;
   projectionSnapshots: ProjectionSnapshots;

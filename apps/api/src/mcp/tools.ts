@@ -262,6 +262,7 @@ const DAILY_WRITE = [
   'draft_plan_template',
   'draft_plan_item_edit',
   'draft_plan_checkin',
+  'draft_plan_subtasks',
   'draft_plan_link',
   'draft_plan_area',
   'draft_plan_delete',

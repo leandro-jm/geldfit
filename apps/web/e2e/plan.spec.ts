@@ -63,6 +63,42 @@ test('Plano do Ano: modelo, iniciativa com custo, progresso, visão do ano e cel
     const bad = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
     expect(bad.map((v) => `${where}: ${v.id} ${v.nodes[0]?.html}`)).toEqual([]);
   };
+  // subtarefas: cria duas, marca, edita, apaga e confere o cartão
+  await page.getByRole('button', { name: 'Ações de Praia em família' }).click();
+  await page.getByRole('menuitem', { name: 'Subtarefas' }).click();
+  const box = page.getByRole('dialog');
+  for (const [name, due] of [
+    ['Reservar pousada', `${year}-03-10`],
+    ['Revisar o carro', ''],
+    ['Comprar protetor', ''],
+  ] as const) {
+    await box.getByLabel('Nova subtarefa', { exact: true }).fill(name);
+    if (due) await box.getByLabel('Prazo da nova subtarefa (opcional)').fill(due);
+    await box.getByLabel('Nova subtarefa', { exact: true }).press('Enter');
+    await expect(box.getByRole('checkbox', { name })).toBeVisible();
+    await expect(box.getByLabel('Nova subtarefa', { exact: true })).toHaveValue('');
+  }
+  await box.getByRole('checkbox', { name: 'Reservar pousada' }).click();
+  await expect(box.getByTestId('plan-subtasks').locator('..')).toContainText('1 de 3');
+  await box.getByRole('button', { name: 'Editar a subtarefa Revisar o carro' }).click();
+  await box.getByLabel('Nome da subtarefa').fill('Revisão do carro');
+  await box.getByRole('button', { name: 'Salvar' }).click();
+  await expect(box.getByRole('checkbox', { name: 'Revisão do carro' })).toBeVisible();
+  await page.waitForTimeout(300);
+  await axe('subtarefas', '[role=dialog]');
+  await page.screenshot({ path: `${SHOTS}plano-subtarefas.png` });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await box.getByLabel('Nova subtarefa', { exact: true }).fill('Ver a previsão');
+  await page.waitForTimeout(600);
+  await expectNoHorizontalScroll(page, 'subtarefas@360');
+  await page.screenshot({ path: `${SHOTS}plano-subtarefas-360.png` });
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await box.getByRole('button', { name: 'Apagar a subtarefa Comprar protetor' }).click();
+  await page.getByRole('button', { name: 'Apagar', exact: true }).click();
+  await expect(box.getByRole('checkbox')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await expect(card).toContainText('1 de 2 subtarefas feitas');
+
   // histórico: abre pelo cartão, registra de dentro, volta aos detalhes e apaga
   await card.getByRole('button', { name: 'Praia em família', exact: true }).click();
   const dialog = page.getByRole('dialog');

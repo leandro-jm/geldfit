@@ -15,6 +15,7 @@ import {
   PLAN_COLORS,
   PLAN_KINDS,
   PLAN_MAX_MONTHS,
+  PLAN_MAX_SUBTASKS,
   PLAN_STATUS,
   PLAN_TEMPLATE,
   planCostEnd,
@@ -61,6 +62,11 @@ const splitInput = z
   .describe(
     'Divide o custo total em parcelas mensais iguais. Bastam dois entre months, start e end; o que faltar vem do início e do prazo da iniciativa',
   );
+
+const subtaskInput = z.object({
+  title: z.string().trim().min(1).max(160),
+  due: planDateInput.nullish().describe('Prazo, só se o usuário disser'),
+});
 
 /** Campos aceitos ao criar e ao editar. */
 const itemShape = {
@@ -179,6 +185,13 @@ function resolveSplit(
     throw new AppError(422, `A divisão vai de 2 a ${PLAN_MAX_MONTHS} meses.`, 'invalid');
   return { costDate: start, costMonths: months };
 }
+
+const toSubtask = (s: z.infer<typeof subtaskInput>, year: number, today: string) => ({
+  title: s.title,
+  dueDate: s.due ? planDate(s.due, year, today, 'end') : null,
+});
+const subtaskText = (s: { title: string; dueDate?: string | null }) =>
+  s.dueDate ? `${s.title} (até ${formatDateBR(s.dueDate)})` : s.title;
 
 function costCents(v: string | number): number {
   const c = parseAmount(v);
@@ -380,6 +393,9 @@ function itemSummary(i: PlanItemDTO) {
     cost_split: i.costDate && i.costMonths ? planSplitLabel(i.budgetCents, i.costDate, i.costMonths) : null,
     next_step: i.nextStep,
     progress: i.progressPct !== null ? `${i.progressPct}%` : null,
+    subtasks: i.subtasks.length
+      ? `${i.subtasks.filter((s) => s.done).length} de ${i.subtasks.length} feitas`
+      : null,
     habit: i.habit
       ? `${i.habit.current} de ${i.habit.target} ${i.habit.period === 'week' ? 'nesta semana' : 'neste mês'}${i.habit.previous !== null ? `; ${i.habit.previous} no período anterior` : ''}`
       : null,
@@ -478,7 +494,7 @@ export const getPlanTool = defineTool({
 export const getPlanItemTool = defineTool({
   name: 'get_plan_item',
   description:
-    'Detalhe de uma iniciativa do Plano do Ano: situação, próximo passo, notas, custo previsto × gasto, meta ligada, registros de progresso e lançamentos. Use para "como está a viagem para Orlando?", "quantas vezes fui à academia?". Traz os ids de registros e lançamentos.',
+    'Detalhe de uma iniciativa do Plano do Ano: situação, próximo passo, notas, custo previsto × gasto, meta ligada, subtarefas, registros de progresso e lançamentos. Use para "como está a viagem para Orlando?", "quantas vezes fui à academia?". Traz os ids de registros e lançamentos.',
   kind: 'read',
   schema: z.object({ item: itemInput, year: yearInput }),
   async run(ctx, input) {
@@ -492,6 +508,12 @@ export const getPlanItemTool = defineTool({
       area: area.name,
       ...itemSummary(item),
       notes: item.notes,
+      subtask_list: item.subtasks.map((s) => ({
+        id: s.id,
+        title: s.title,
+        done: s.done,
+        due: s.dueDate ? formatDateBR(s.dueDate) : null,
+      })),
       goal_status: item.goal
         ? {
             missing: formatBRL(item.goal.plan.remainingCents),
@@ -696,6 +718,7 @@ export const draftPlanItemsTool = defineTool({
         z.object({
           title: z.string().min(1).max(120),
           area: z.string().min(1).max(40).describe('Área: Carreira, Saúde, Finanças, Viagem, Relações...'),
+          subtasks: z.array(subtaskInput).max(PLAN_MAX_SUBTASKS).nullish().describe('Passos da iniciativa'),
           ...itemShape,
         }),
       )
@@ -708,11 +731,13 @@ export const draftPlanItemsTool = defineTool({
     const items: DraftPayload<'plan_items'>['items'] = [];
     const lines: DraftPreview['lines'] = [];
     const warnings: string[] = [];
-    for (const { title, area, ...rest } of input.items) {
+    for (const { title, area, subtasks: steps, ...rest } of input.items) {
       const b = await buildItem(ctx, rest, year, null, title);
+      const subtasks = (steps ?? []).map((s) => toSubtask(s, year, ctx.today));
+      if (subtasks.length) b.lines.push({ label: 'Subtarefas', value: subtasks.map(subtaskText).join('; ') });
       if (existing.items.some((i) => i.mine && fold(i.title) === fold(title)))
         warnings.push(`Já existe "${title}" no plano de ${year}.`);
-      items.push({ title, area, ...b.fields, newGoal: b.newGoal });
+      items.push({ title, area, ...b.fields, newGoal: b.newGoal, subtasks });
       warnings.push(...b.warnings);
       if (input.items.length === 1) lines.push({ label: 'Área', value: area }, ...b.lines);
       else
@@ -900,6 +925,112 @@ export const draftPlanCheckinTool = defineTool({
         ]
           .filter(Boolean)
           .join(' · '),
+        lines: [],
+        warnings: [],
+      },
+    );
+  },
+});
+
+export const draftPlanSubtasksTool = defineTool({
+  name: 'draft_plan_subtasks',
+  description:
+    'Subtarefas (passos, checklist) de uma iniciativa do Plano do Ano: criar ("para Orlando preciso tirar passaporte e visto"), marcar como feitas ("já tirei o passaporte"), reabrir, renomear, mudar o prazo ou apagar. Uma ação por chamada, com quantas subtarefas forem. Iniciativa nova com subtarefas: use draft_plan_items com subtasks.',
+  kind: 'draft',
+  schema: z.object({
+    action: z.enum(['add', 'complete', 'reopen', 'edit', 'delete']),
+    item: itemInput.nullish().describe('Iniciativa. Obrigatória em add; nas outras, só se houver dúvida'),
+    year: yearInput,
+    add: z.array(subtaskInput).max(PLAN_MAX_SUBTASKS).nullish().describe('Com action add'),
+    subtasks: z
+      .array(z.string().min(1))
+      .max(PLAN_MAX_SUBTASKS)
+      .nullish()
+      .describe('Nome ou id das subtarefas, para complete, reopen, edit e delete'),
+    new_title: z.string().trim().min(1).max(160).nullish().describe('Com edit, uma subtarefa só'),
+    due: planDateInput.nullish().describe('Com edit: prazo novo'),
+    clear_due: z.boolean().nullish().describe('Com edit: true = sem prazo'),
+  }),
+  async run(ctx, input) {
+    const picked = input.item
+      ? await resolvePlanItem(ctx.tx, ctx.actor, input.item, { today: ctx.today, year: input.year })
+      : null;
+    if (input.action === 'add') {
+      if (!picked) throw new AppError(422, 'Em qual iniciativa?', 'missing');
+      if (!input.add?.length) throw new AppError(422, 'Quais subtarefas?', 'missing');
+      if (!picked.item.mine) throw new AppError(403, 'Só quem criou a iniciativa muda as subtarefas.');
+      const add = input.add.map((s) => toSubtask(s, picked.year, ctx.today));
+      const has = new Set(picked.item.subtasks.map((s) => fold(s.title)));
+      return emit(
+        ctx,
+        'plan_subtasks',
+        { itemId: picked.item.id, add, update: [] },
+        {
+          title: `Subtarefas: ${picked.item.title}`,
+          summary: `${add.length} ${add.length === 1 ? 'nova' : 'novas'}`,
+          lines: add.map((s, k) => ({ label: String(k + 1), value: subtaskText(s) })),
+          warnings: add.filter((s) => has.has(fold(s.title))).map((s) => `Já existe "${s.title}".`),
+        },
+      );
+    }
+    if (!input.subtasks?.length) throw new AppError(422, 'Qual subtarefa?', 'missing');
+    const year = picked?.year ?? input.year ?? (await defaultPlanYear(ctx.tx, ctx.actor, ctx.today));
+    const items = picked ? [picked.item] : (await loadPlan(ctx.tx, ctx.actor, year, ctx.today)).items;
+    const all = items.flatMap((i) => i.subtasks.map((s) => ({ ...s, name: s.title, item: i })));
+    // "já tirei o passaporte" fala da que está aberta; reabrir fala da que está feita
+    const useful =
+      input.action === 'complete' || input.action === 'reopen'
+        ? all.filter((s) => s.done === (input.action === 'reopen'))
+        : all;
+    const found = input.subtasks.map((hint) => {
+      const same = useful.filter((s) => fold(s.title) === fold(hint));
+      if (same.length > 1)
+        throw new AmbiguityError(
+          `"${hint}" está em mais de um lugar. Qual?`,
+          same.map((s) => `${s.title} (${s.item.title}, id ${s.id})`),
+        );
+      return pickNamed(useful, hint, 'subtarefa');
+    });
+    const owner = found[0]!.item;
+    if (found.some((s) => s.item.id !== owner.id))
+      throw new AppError(422, 'As subtarefas são de iniciativas diferentes. Faça uma iniciativa por vez.');
+    const ids = [...new Set(found.map((s) => s.id))];
+    const names = listTitles([...new Set(found.map((s) => s.title))], 10);
+    if (input.action === 'delete')
+      return emit(
+        ctx,
+        'delete',
+        { entity: 'planSubtasks', ids },
+        { title: `Apagar subtarefas: ${owner.title}`, summary: names, lines: [], warnings: [] },
+      );
+    const change: { title?: string; dueDate?: string | null; done?: boolean } = {};
+    if (input.action === 'edit') {
+      if (input.new_title && ids.length > 1) throw new AppError(422, 'Renomeie uma subtarefa por vez.');
+      if (input.new_title) change.title = input.new_title;
+      if (input.clear_due) change.dueDate = null;
+      else if (input.due) change.dueDate = planDate(input.due, year, ctx.today, 'end');
+      if (!Object.keys(change).length) throw new AppError(422, `O que muda em "${names}"?`, 'missing');
+    } else change.done = input.action === 'complete';
+    const what =
+      input.action === 'complete'
+        ? 'feita'
+        : input.action === 'reopen'
+          ? 'a fazer'
+          : [
+              change.title ? `novo nome: ${change.title}` : null,
+              change.dueDate ? `prazo ${formatDateBR(change.dueDate)}` : null,
+              change.dueDate === null ? 'sem prazo' : null,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+    const left = owner.subtasks.filter((s) => !s.done && !ids.includes(s.id)).length;
+    return emit(
+      ctx,
+      'plan_subtasks',
+      { itemId: owner.id, add: [], update: ids.map((id) => ({ id, ...change })) },
+      {
+        title: `Subtarefas: ${owner.title}`,
+        summary: `${names}: ${what}${change.done ? (left ? ` · ${left === 1 ? 'falta 1' : `faltam ${left}`}` : ' · era o que faltava') : ''}`,
         lines: [],
         warnings: [],
       },
@@ -1109,6 +1240,7 @@ export const draftPlanDeleteTool = defineTool({
         lines: [],
         warnings: [
           ...(found.some((i) => i.checkins) ? ['Os registros de progresso vão junto e não voltam.'] : []),
+          ...(found.some((i) => i.subtasks.length) ? ['As subtarefas vão junto e não voltam.'] : []),
           ...(linked.length
             ? ['Os lançamentos ligados continuam, mas voltam a contar como gasto comum.']
             : []),
@@ -1128,6 +1260,7 @@ export const YEAR_PLAN_TOOLS = [
   draftPlanTemplateTool,
   draftPlanItemEditTool,
   draftPlanCheckinTool,
+  draftPlanSubtasksTool,
   draftPlanLinkTool,
   draftPlanAreaTool,
   draftPlanDeleteTool,

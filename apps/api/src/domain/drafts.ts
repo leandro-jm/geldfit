@@ -5,6 +5,7 @@ import {
   normalizeDescription,
   PLAN_COLORS,
   PLAN_MAX_MONTHS,
+  PLAN_MAX_SUBTASKS,
   type Currency,
   type DraftDTO,
   type DraftPreview,
@@ -16,6 +17,7 @@ import { audit } from './audit.js';
 import { insertTransactions, materializeRecurrence, workspaceToday } from './ledger.js';
 import {
   addPlanCheckin,
+  savePlanSubtasks,
   assertAccount,
   assertOwnPlanRows,
   assertPlanItem,
@@ -120,6 +122,11 @@ const planItemFields = z.object({
   recurrenceId: uuid.nullable(),
   seasonalItemId: uuid.nullable(),
 });
+const planSubtaskFields = z.object({
+  title: z.string().trim().min(1).max(160),
+  dueDate: iso.nullable().optional(),
+  done: z.boolean().optional(),
+});
 const planAreaFields = z.object({
   name: z.string().trim().min(1).max(40),
   color: z.enum(PLAN_COLORS).optional(),
@@ -219,6 +226,7 @@ export const DRAFT_SCHEMAS = {
       'planItems',
       'planAreas',
       'planCheckins',
+      'planSubtasks',
     ]),
     ids: z.array(uuid).min(1).max(1000),
   }),
@@ -298,7 +306,11 @@ export const DRAFT_SCHEMAS = {
         planItemFields
           .partial()
           .required({ title: true })
-          .extend({ area: z.string().trim().min(1).max(40), newGoal: planNewGoal.nullish() }),
+          .extend({
+            area: z.string().trim().min(1).max(40),
+            newGoal: planNewGoal.nullish(),
+            subtasks: z.array(planSubtaskFields).max(PLAN_MAX_SUBTASKS).optional(),
+          }),
       )
       .max(80),
   }),
@@ -314,6 +326,17 @@ export const DRAFT_SCHEMAS = {
     note: z.string().max(500).nullish(),
     progressPct: z.number().int().min(0).max(100).nullish(),
   }),
+  /** Cria (add) ou altera (update) subtarefas de uma iniciativa; uma coisa por vez, para desfazer inteiro. */
+  plan_subtasks: z
+    .object({
+      itemId: uuid,
+      add: z.array(planSubtaskFields).max(PLAN_MAX_SUBTASKS).default([]),
+      update: z
+        .array(planSubtaskFields.partial().extend({ id: uuid }))
+        .max(PLAN_MAX_SUBTASKS)
+        .default([]),
+    })
+    .refine((v) => Boolean(v.add.length) !== Boolean(v.update.length), 'Informe add ou update.'),
   undo: z.object({ auditId: z.number().int() }),
   // Perfil financeiro do próprio usuário (patch: só os campos informados mudam)
   financial_profile: PROFILE_PATCH_SCHEMA,
@@ -346,6 +369,7 @@ const DONE: Record<DraftKind, string> = {
   plan_item: 'Iniciativa atualizada.',
   plan_area: 'Área atualizada.',
   plan_checkin: 'Progresso registrado.',
+  plan_subtasks: 'Subtarefas atualizadas.',
   undo: 'Desfeito.',
   financial_profile: 'Perfil financeiro atualizado.',
 };
@@ -763,7 +787,12 @@ async function applyDraft<K extends DraftKind>(
         .where('workspaceId', '=', ws)
         .execute();
       if (!rows.length) throw notFound();
-      if (table === 'planItems' || table === 'planAreas' || table === 'planCheckins')
+      if (
+        table === 'planItems' ||
+        table === 'planAreas' ||
+        table === 'planCheckins' ||
+        table === 'planSubtasks'
+      )
         await assertOwnPlanRows(tx, actor, table, rows);
       if (table === 'transactions') {
         // transferências saem em par
@@ -1237,6 +1266,8 @@ async function applyDraft<K extends DraftKind>(
       return updatePlanArea(tx, actor, p as DraftPayload<'plan_area'>, draftId);
     case 'plan_checkin':
       return addPlanCheckin(tx, actor, p as DraftPayload<'plan_checkin'>, draftId);
+    case 'plan_subtasks':
+      return savePlanSubtasks(tx, actor, p as DraftPayload<'plan_subtasks'>, draftId);
     case 'undo':
       return undoAudit(tx, actor, (p as DraftPayload<'undo'>).auditId, draftId);
   }
@@ -1254,6 +1285,7 @@ const UNDOABLE = new Set([
   'planItems',
   'planAreas',
   'planCheckins',
+  'planSubtasks',
 ]);
 
 /** Desfaz uma entrada de auditoria (create → apaga; update → restaura; delete → recria). */
@@ -1292,7 +1324,8 @@ async function undoAudit(tx: Tx, actor: Actor, auditId: number, draftId: string 
     | 'trades'
     | 'planItems'
     | 'planAreas'
-    | 'planCheckins';
+    | 'planCheckins'
+    | 'planSubtasks';
   const asRows = (v: unknown): Array<Record<string, unknown>> =>
     (Array.isArray(v) ? v : v ? [v] : []) as Array<Record<string, unknown>>;
   const touched: string[] = [];

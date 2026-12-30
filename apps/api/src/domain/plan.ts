@@ -123,13 +123,26 @@ export async function loadPlan(
     .orderBy('date')
     .orderBy('createdAt')
     .execute();
+  const subtasks = await tx
+    .selectFrom('planSubtasks')
+    .select(['id', 'itemId', 'title', 'dueDate', 'doneAt', 'updatedAt'])
+    .where('itemId', 'in', ids)
+    .orderBy('position')
+    .orderBy('createdAt')
+    .execute();
+  const subtasksBy = new Map<string, typeof subtasks>();
+  for (const s of subtasks) subtasksBy.set(s.itemId, [...(subtasksBy.get(s.itemId) ?? []), s]);
   const byItem = new Map<string, typeof checkins>();
   for (const c of checkins) byItem.set(c.itemId, [...(byItem.get(c.itemId) ?? []), c]);
 
   const items = rows.map((r): PlanItemDTO => {
     const cs = byItem.get(r.id) ?? [];
     const since = r.startDate ?? isoDay(r.createdAt);
-    const touched = isoDay(r.updatedAt);
+    const subs = subtasksBy.get(r.id) ?? [];
+    const touched = [r, ...subs]
+      .map((x) => isoDay(x.updatedAt))
+      .sort()
+      .at(-1)!;
     const last = cs.at(-1)?.date;
     const schedule = (r.seasonalSchedule ?? []) as unknown as SeasonalScheduleEntry[];
     return {
@@ -195,6 +208,7 @@ export async function loadPlan(
       progressPct: cs.filter((c) => c.progressPct !== null).at(-1)?.progressPct ?? null,
       lastActivity: last && last > touched ? last : touched,
       checkins: cs.length,
+      subtasks: subs.map((s) => ({ id: s.id, title: s.title, dueDate: s.dueDate, done: Boolean(s.doneAt) })),
     };
   });
   return { areas, items };
@@ -367,6 +381,19 @@ export function planInsights(p: {
       title: plural(overdue.length, 'iniciativa com prazo vencido', 'iniciativas com prazo vencido'),
       message: `${listTitles(overdue.map((i) => `${i.title} (${formatDateBR(i.endDate!)})`))}. Conclua, adie ou cancele.`,
       itemIds: overdue.map((i) => i.id),
+    });
+  const lateSubs = open.flatMap((i) =>
+    i.subtasks
+      .filter((s) => !s.done && s.dueDate && s.dueDate < p.today)
+      .map((s) => ({ itemId: i.id, text: `${s.title} (${i.title}, ${formatDateBR(s.dueDate!)})` })),
+  );
+  if (lateSubs.length)
+    out.push({
+      rule: 'subtask_overdue',
+      severity: 'warning',
+      title: plural(lateSubs.length, 'subtarefa com prazo vencido', 'subtarefas com prazo vencido'),
+      message: `${listTitles(lateSubs.map((s) => s.text))}.`,
+      itemIds: [...new Set(lateSubs.map((s) => s.itemId))],
     });
   const late = open.filter(
     (i) => i.habit && i.status === 'active' && i.habit.previous !== null && i.habit.previous < i.habit.target,

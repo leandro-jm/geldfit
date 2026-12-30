@@ -104,6 +104,13 @@ export async function lgpdRoutes(f: FastifyInstance, app: AppContext, guards: { 
           .where('ownerUserId', '=', a.userId)
           .execute(),
         planCheckins: (await pick('planCheckins')).filter((c) => c.userId === a.userId),
+        planSubtasks: await tx
+          .selectFrom('planSubtasks as s')
+          .innerJoin('planItems as i', 'i.id', 's.itemId')
+          .selectAll('s')
+          .where('s.workspaceId', '=', ws)
+          .where('i.ownerUserId', '=', a.userId)
+          .execute(),
         insights: await pick('insights'),
         attachments: (await pick('attachments')).map(({ storageKey, ...rest }) => (void storageKey, rest)),
         conversations: await tx

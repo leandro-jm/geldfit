@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CircleCheck,
   History,
+  ListChecks,
   Info,
   LayoutGrid,
   MoreVertical,
@@ -27,6 +28,7 @@ import {
   parseAmount,
   PLAN_KINDS,
   PLAN_MAX_MONTHS,
+  PLAN_MAX_SUBTASKS,
   PLAN_STATUS,
   PLAN_TEMPLATE,
   planCostEnd,
@@ -39,6 +41,7 @@ import {
   type PlanItemDTO,
   type PlanKind,
   type PlanStatus,
+  type PlanSubtaskDTO,
 } from '@sf/shared';
 import { useAction, usePlan, usePlanItemDetail } from '@/lib/queries';
 import { useWorkspace } from '@/lib/workspace';
@@ -51,7 +54,7 @@ import { Field, Input, Select } from '@/components/ui/input';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { Meter } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Switch } from '@/components/ui/switch';
+import { Checkbox, Switch } from '@/components/ui/switch';
 import { Segmented } from '@/components/ui/tabs';
 import { useChat } from '@/components/chat/chat-context';
 import { Money } from '@/components/common/money';
@@ -153,6 +156,9 @@ function ItemCard({
                 <Check aria-hidden /> Registrar progresso
               </MenuItem>
               <MenuItem onSelect={onOpen}>
+                <ListChecks aria-hidden /> Subtarefas
+              </MenuItem>
+              <MenuItem onSelect={onOpen}>
                 <History aria-hidden /> Ver histórico
               </MenuItem>
               {item.mine ? (
@@ -180,6 +186,20 @@ function ItemCard({
         <p className="mt-1.5 text-[13px]">
           <span className="text-muted-foreground">Próximo passo:</span> {item.nextStep}
         </p>
+      ) : null}
+      {item.subtasks.length ? (
+        <div className="mt-2">
+          <p className="mb-1 text-[12.5px] text-muted-foreground">
+            {item.subtasks.filter((s) => s.done).length} de {item.subtasks.length}{' '}
+            {item.subtasks.length === 1 ? 'subtarefa feita' : 'subtarefas feitas'}
+          </p>
+          <Meter
+            label={`Subtarefas de ${item.title}`}
+            value={item.subtasks.filter((s) => s.done).length}
+            max={item.subtasks.length}
+            tone={item.subtasks.every((s) => s.done) ? 'positive' : 'accent'}
+          />
+        </div>
       ) : null}
       {item.habit ? (
         <div className="mt-2">
@@ -944,7 +964,187 @@ function ItemHistory({
   );
 }
 
-/** Detalhes da iniciativa: situação, custo, histórico de progresso e lançamentos. */
+/** Passos da iniciativa: marcar, criar, editar e apagar sem sair dos detalhes. */
+function Subtasks({
+  item,
+  canWrite,
+  onDelete,
+}: {
+  item: PlanItemDTO;
+  canWrite: boolean;
+  onDelete: (s: PlanSubtaskDTO) => void;
+}) {
+  const action = useAction();
+  const edits = canWrite && item.mine;
+  const [title, setTitle] = useState('');
+  const [due, setDue] = useState('');
+  const [editing, setEditing] = useState<{ id: string; title: string; due: string } | null>(null);
+  // marca na hora; os dados novos do servidor substituem
+  const [ticked, setTicked] = useState<Record<string, boolean>>({});
+  useEffect(() => setTicked({}), [item.subtasks]);
+  const today = todayLocalISO();
+  const isDone = (s: PlanSubtaskDTO) => ticked[s.id] ?? s.done;
+  const done = item.subtasks.filter(isDone).length;
+
+  const save = async (change: { add?: object[]; update?: object[] }) => {
+    try {
+      await action.mutateAsync({ kind: 'plan_subtasks', payload: { itemId: item.id, ...change } });
+      return true;
+    } catch (err) {
+      fail(err);
+      return false;
+    }
+  };
+  const tick = async (s: PlanSubtaskDTO, value: boolean) => {
+    setTicked((t) => ({ ...t, [s.id]: value }));
+    if (!(await save({ update: [{ id: s.id, done: value }] })))
+      setTicked(({ [s.id]: _undo, ...rest }) => (void _undo, rest));
+  };
+  const add = async () => {
+    if (!title.trim() || action.isPending) return;
+    if (await save({ add: [{ title: title.trim(), dueDate: due || null }] })) {
+      setTitle('');
+      setDue('');
+    }
+  };
+  const saveEdit = async () => {
+    if (!editing?.title.trim() || action.isPending) return;
+    const change = { id: editing.id, title: editing.title.trim(), dueDate: editing.due || null };
+    if (await save({ update: [change] })) setEditing(null);
+  };
+  if (!item.subtasks.length && !edits) return null;
+  return (
+    <section aria-labelledby="ps-title">
+      <h3 id="ps-title" className="mb-2 text-sm font-semibold">
+        Subtarefas
+        {item.subtasks.length ? (
+          <span className="ml-1.5 font-normal text-muted-foreground">
+            {done} de {item.subtasks.length}
+          </span>
+        ) : null}
+      </h3>
+      {item.subtasks.length ? (
+        <ul className="mb-2 divide-y" data-testid="plan-subtasks">
+          {item.subtasks.map((s) =>
+            editing?.id === s.id ? (
+              <li key={s.id} className="py-2">
+                <form
+                  className="flex flex-wrap items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void saveEdit();
+                  }}
+                >
+                  <Input
+                    aria-label="Nome da subtarefa"
+                    className="min-w-0 basis-full"
+                    maxLength={160}
+                    autoFocus
+                    value={editing.title}
+                    onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+                  />
+                  <Input
+                    aria-label="Prazo da subtarefa"
+                    type="date"
+                    className="min-w-0 flex-1"
+                    value={editing.due}
+                    onChange={(e) => setEditing({ ...editing, due: e.target.value })}
+                  />
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(null)}>
+                    Cancelar
+                  </Button>
+                  <Button type="submit" size="sm" disabled={!editing.title.trim() || action.isPending}>
+                    Salvar
+                  </Button>
+                </form>
+              </li>
+            ) : (
+              <li key={s.id} className="flex items-center gap-2.5 py-1.5">
+                <Checkbox
+                  id={`ps-${s.id}`}
+                  checked={isDone(s)}
+                  disabled={!canWrite}
+                  onCheckedChange={(v) => void tick(s, v === true)}
+                />
+                <label htmlFor={`ps-${s.id}`} className="min-w-0 flex-1 cursor-pointer py-1 text-[13px]">
+                  <span className={cn('break-words', isDone(s) && 'text-muted-foreground line-through')}>
+                    {s.title}
+                  </span>
+                  {s.dueDate ? (
+                    <span
+                      className={cn(
+                        'block text-[12.5px]',
+                        !isDone(s) && s.dueDate < today ? 'text-negative' : 'text-muted-foreground',
+                      )}
+                    >
+                      {!isDone(s) && s.dueDate < today ? 'venceu em' : 'até'} {formatDateBR(s.dueDate)}
+                    </span>
+                  ) : null}
+                </label>
+                {edits ? (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-8"
+                      aria-label={`Editar a subtarefa ${s.title}`}
+                      onClick={() => setEditing({ id: s.id, title: s.title, due: s.dueDate ?? '' })}
+                    >
+                      <Pencil aria-hidden />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="-ml-2 size-8"
+                      aria-label={`Apagar a subtarefa ${s.title}`}
+                      onClick={() => onDelete(s)}
+                    >
+                      <Trash2 aria-hidden />
+                    </Button>
+                  </>
+                ) : null}
+              </li>
+            ),
+          )}
+        </ul>
+      ) : null}
+      {edits && item.subtasks.length < PLAN_MAX_SUBTASKS ? (
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void add();
+          }}
+        >
+          <Input
+            aria-label="Nova subtarefa"
+            placeholder="Nova subtarefa"
+            className="min-w-0 basis-full"
+            maxLength={160}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+          {title.trim() ? (
+            <>
+              <Input
+                aria-label="Prazo da nova subtarefa (opcional)"
+                type="date"
+                className="min-w-0 flex-1"
+                value={due}
+                onChange={(e) => setDue(e.target.value)}
+              />
+              <Button type="submit" variant="outline" disabled={action.isPending}>
+                <Plus aria-hidden /> Adicionar
+              </Button>
+            </>
+          ) : null}
+        </form>
+      ) : null}
+    </section>
+  );
+}
+
+/** Detalhes da iniciativa: situação, custo, subtarefas, histórico de progresso e lançamentos. */
 function ItemDetail({
   item,
   open,
@@ -952,6 +1152,7 @@ function ItemDetail({
   onClose,
   onCheckin,
   onDeleteCheckin,
+  onDeleteSubtask,
 }: {
   item: PlanItemDTO | null;
   open: boolean;
@@ -959,6 +1160,7 @@ function ItemDetail({
   onClose: () => void;
   onCheckin: () => void;
   onDeleteCheckin: (id: string, date: string) => void;
+  onDeleteSubtask: (s: PlanSubtaskDTO) => void;
 }) {
   if (!item) return null;
   const used = item.spentCents + item.scheduledCents;
@@ -1011,6 +1213,7 @@ function ItemDetail({
             {item.notes ? <p className="whitespace-pre-wrap break-words">{item.notes}</p> : null}
           </div>
         ) : null}
+        <Subtasks key={`s-${item.id}`} item={item} canWrite={canWrite} onDelete={onDeleteSubtask} />
         <ItemHistory key={item.id} item={item} canWrite={canWrite} onDelete={onDeleteCheckin} />
       </div>
     </ResponsiveDialog>
@@ -1060,7 +1263,7 @@ export function PlanPage() {
   const [checkin, setCheckin] = useState<PlanItemDTO | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{
-    entity: 'planItems' | 'planAreas' | 'planCheckins';
+    entity: 'planItems' | 'planAreas' | 'planCheckins' | 'planSubtasks';
     id: string;
     name: string;
   } | null>(null);
@@ -1256,6 +1459,7 @@ export function PlanPage() {
         onDeleteCheckin={(id, date) =>
           setRemoving({ entity: 'planCheckins', id, name: `o registro de ${formatDateBR(date)}` })
         }
+        onDeleteSubtask={(s) => setRemoving({ entity: 'planSubtasks', id: s.id, name: s.title })}
       />
       <CheckinForm item={checkin} onClose={() => setCheckin(null)} />
       <ConfirmDialog
@@ -1264,7 +1468,7 @@ export function PlanPage() {
         title={`Apagar ${removing?.name ?? ''}?`}
         description={
           removing?.entity === 'planItems'
-            ? 'Os registros de progresso vão junto. Lançamentos e metas ligados continuam.'
+            ? 'As subtarefas e os registros de progresso vão junto. Lançamentos e metas ligados continuam.'
             : undefined
         }
         confirmLabel="Apagar"

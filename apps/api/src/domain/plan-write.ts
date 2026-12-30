@@ -1,4 +1,4 @@
-import { fold, PLAN_COLORS, PLAN_TEMPLATE, planCostEnd } from '@sf/shared';
+import { fold, PLAN_COLORS, PLAN_MAX_SUBTASKS, PLAN_TEMPLATE, planCostEnd } from '@sf/shared';
 import type { Tx } from '@sf/db';
 import type { Actor } from '../context.js';
 import { AppError, forbidden, notFound } from '../lib/errors.js';
@@ -132,7 +132,8 @@ export async function createPlanItems(
   for (const a of p.areas) await ensureArea(tx, actor, p.year, a, draftId);
   if (!p.items.length) return [];
   const values = [];
-  for (const { area, newGoal, ...f } of p.items) {
+  for (const { area, newGoal, subtasks: _subtasks, ...f } of p.items) {
+    void _subtasks;
     assertSplit(f);
     await assertLinks(tx, actor.workspaceId, f);
     const areaId = await ensureArea(tx, actor, p.year, { name: area }, draftId);
@@ -154,7 +155,96 @@ export async function createPlanItems(
     after: rows.length === 1 ? rows[0] : { ids: rows.map((r) => r.id), first: rows[0] },
     draftId,
   });
+  // sem auditoria própria: desfazer a criação da iniciativa leva as subtarefas junto
+  for (const [k, { subtasks }] of p.items.entries())
+    if (subtasks?.length) await insertSubtasks(tx, actor, rows[k]!.id, subtasks, 0);
   return rows.map((r) => r.id);
+}
+
+type SubtaskInput = DraftPayload<'plan_subtasks'>['add'][number];
+const insertSubtasks = (tx: Tx, actor: Actor, itemId: string, list: SubtaskInput[], from: number) =>
+  tx
+    .insertInto('planSubtasks')
+    .values(
+      list.map((s, k) => ({
+        workspaceId: actor.workspaceId,
+        itemId,
+        title: s.title,
+        dueDate: s.dueDate ?? null,
+        doneAt: s.done ? new Date() : null,
+        position: from + k,
+      })),
+    )
+    .returningAll()
+    .execute();
+
+export async function savePlanSubtasks(
+  tx: Tx,
+  actor: Actor,
+  p: DraftPayload<'plan_subtasks'>,
+  draftId: string | null,
+): Promise<string[]> {
+  const item = await tx
+    .selectFrom('planItems')
+    .select(['status', 'ownerUserId'])
+    .where('id', '=', p.itemId)
+    .where('workspaceId', '=', actor.workspaceId)
+    .executeTakeFirst();
+  if (!item) throw notFound('Iniciativa');
+  const mine = item.ownerUserId === actor.userId;
+  if (!mine && (p.add.length || p.update.some((u) => u.title !== undefined || u.dueDate !== undefined)))
+    throw forbidden('Só quem criou a iniciativa muda as subtarefas. Você pode marcar como feitas.');
+  const current = await tx
+    .selectFrom('planSubtasks')
+    .selectAll()
+    .where('itemId', '=', p.itemId)
+    .orderBy('position')
+    .execute();
+  // a primeira concluída põe a iniciativa em andamento (auditado antes: "desfaz" volta a subtarefa)
+  if (mine && item.status === 'planned' && [...p.add, ...p.update].some((s) => s.done))
+    await updatePlanItem(tx, actor, { id: p.itemId, changes: { status: 'active' } }, draftId);
+
+  if (p.add.length) {
+    if (current.length + p.add.length > PLAN_MAX_SUBTASKS)
+      throw new AppError(422, `Cada iniciativa pode ter até ${PLAN_MAX_SUBTASKS} subtarefas.`);
+    const rows = await insertSubtasks(tx, actor, p.itemId, p.add, (current.at(-1)?.position ?? -1) + 1);
+    await audit(tx, actor, {
+      action: 'create',
+      entity: 'planSubtasks',
+      entityId: rows[0]!.id,
+      after: rows.length === 1 ? rows[0] : { ids: rows.map((r) => r.id), first: rows[0] },
+      draftId,
+    });
+    return rows.map((r) => r.id);
+  }
+  const before = [];
+  const after = [];
+  for (const { id, done, ...fields } of p.update) {
+    const row = current.find((c) => c.id === id);
+    if (!row) throw notFound('Subtarefa');
+    before.push(row);
+    after.push(
+      await tx
+        .updateTable('planSubtasks')
+        .set({
+          title: fields.title ?? row.title,
+          dueDate: fields.dueDate === undefined ? row.dueDate : fields.dueDate,
+          doneAt: done === undefined ? row.doneAt : done ? (row.doneAt ?? new Date()) : null,
+        })
+        .where('id', '=', id)
+        .returningAll()
+        .executeTakeFirstOrThrow(),
+    );
+  }
+  await audit(tx, actor, {
+    action: 'update',
+    entity: 'planSubtasks',
+    entityId: before[0]!.id,
+    before,
+    after,
+    draftId,
+  });
+  return after.map((r) => r.id);
 }
 
 type GoalSource = {
@@ -342,9 +432,23 @@ export async function addPlanCheckin(
 export async function assertOwnPlanRows(
   tx: Tx,
   actor: Actor,
-  table: 'planItems' | 'planAreas' | 'planCheckins',
+  table: 'planItems' | 'planAreas' | 'planCheckins' | 'planSubtasks',
   rows: unknown[],
 ): Promise<void> {
+  if (table === 'planSubtasks') {
+    const others = await tx
+      .selectFrom('planItems')
+      .select('id')
+      .where(
+        'id',
+        'in',
+        (rows as Array<{ itemId: string }>).map((r) => r.itemId),
+      )
+      .where('ownerUserId', '<>', actor.userId)
+      .executeTakeFirst();
+    if (others) throw forbidden('Só quem criou a iniciativa apaga as subtarefas.');
+    return;
+  }
   for (const r of rows as Array<{ id: string; ownerUserId?: string; userId?: string }>)
     if ((r.ownerUserId ?? r.userId) !== actor.userId) throw forbidden('Só quem criou pode apagar.');
   if (table !== 'planAreas') return;
